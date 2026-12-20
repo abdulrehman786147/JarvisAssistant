@@ -46,6 +46,7 @@ import com.jarvis.assistant.accessibility.JarvisAccessibilityService
 import com.jarvis.assistant.data.ChatRole
 import com.jarvis.assistant.data.Languages
 import com.jarvis.assistant.data.Moods
+import com.jarvis.assistant.data.Voices
 import com.jarvis.assistant.ui.components.JarvisSectionCard
 import com.jarvis.assistant.ui.components.JarvisSubScreen
 import com.jarvis.assistant.voice.ListenState
@@ -247,7 +248,8 @@ fun PrivacySecurityScreen(
         JarvisSectionCard("Data & Storage") {
             Text(
                 text = "Chat history, personal memories and saved workspaces are stored encrypted on this device only (Android EncryptedSharedPreferences). " +
-                    "Data leaves the phone only as the messages sent to your chosen AI provider to generate a reply.",
+                    "Data leaves the phone only as the messages sent to your chosen AI provider to generate a reply. " +
+                    "Jab Live Screen Awareness ON ho to current screen ka visible text bhi usi request ke saath AI provider ko bheja jata hai taake Jarvis bina bole aapki madad kar sake.",
                 color = Color(0xFFB6C4DA),
                 fontSize = 13.sp,
                 lineHeight = 19.sp
@@ -281,6 +283,11 @@ fun PrivacySecurityScreen(
             InfoLine("Personal facts remembered", uiState.memories.size.toString())
             InfoLine("Saved workspaces", uiState.workspaces.size.toString())
             InfoLine("API key", if (settings.apiKey.isBlank()) "Not saved" else "Encrypted on device")
+            InfoLine(
+                "Screen awareness",
+                if (settings.autoScreenAware) "ON (text sent with requests)" else "OFF",
+                if (settings.autoScreenAware) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
         }
 
         Spacer(Modifier.height(16.dp))
@@ -323,8 +330,8 @@ fun PrivacySecurityScreen(
             ) { Text("Open Accessibility Settings") }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Safety: Accessibility is used only for actions you ask for (open apps, tap text, scroll, back/home, read screen). " +
-                    "No payments, messages or destructive actions are done without your explicit request.",
+                text = "Safety: Accessibility is used for actions you ask for (open apps, install from Play Store, tap text, scroll, back/home, read screen) and, when Live Screen Awareness is ON, to observe visible screen text so Jarvis can help automatically. " +
+                    "No payments, messages or destructive actions are done without your explicit request. Screen awareness can be turned OFF any time.",
                 color = Color(0xFF93A4BE),
                 fontSize = 12.sp,
                 lineHeight = 18.sp
@@ -345,13 +352,10 @@ fun VoiceAudioScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val settings = uiState.settings
-    val context = LocalContext.current
 
     var languageExpanded by remember { mutableStateOf(false) }
     var pitch by remember(settings.voicePitch) { mutableStateOf(settings.voicePitch) }
     var rate by remember(settings.voiceRate) { mutableStateOf(settings.voiceRate) }
-    var elevenKey by remember(settings.elevenLabsApiKey) { mutableStateOf(settings.elevenLabsApiKey) }
-    var elevenVoice by remember(settings.elevenLabsVoiceId) { mutableStateOf(settings.elevenLabsVoiceId) }
 
     JarvisSubScreen(title = "Voice", onBack = onBack) {
         JarvisSectionCard("Voice Replies") {
@@ -400,67 +404,47 @@ fun VoiceAudioScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        JarvisSectionCard("Premium Voice (ElevenLabs)") {
+        JarvisSectionCard("Built-in Voices (3)") {
+            val currentVoice = Voices.byKey(settings.voicePreset)
             InfoLine(
-                "Status",
-                if (settings.elevenLabsApiKey.isBlank()) "Off — using Android female voice"
-                else "ON — premium natural voice",
-                if (settings.elevenLabsApiKey.isBlank()) Color(0xFFFBBF24) else Color(0xFF4ADE80)
+                "Current voice",
+                "${currentVoice.emoji} ${currentVoice.label}",
+                Color(0xFF67E8F9)
             )
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = "ElevenLabs jaisi premium natural voice ke liye apni ElevenLabs API key paste karein (elevenlabs.io se free key milti hai). Key na ho to Jarvis Android ki sabse sweet female voice use karti hai.",
-                color = Color(0xFF93A4BE),
-                fontSize = 12.sp,
-                lineHeight = 18.sp
-            )
-            Spacer(Modifier.height(8.dp))
-            Text("Popular female voices:", color = Color(0xFFE2E8F0), fontSize = 12.sp)
-            Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(
-                    "Bella" to "EXAVITQu4vr4xnSDxMaL",
-                    "Rachel" to "21m00Tcm4TlvDq8ikWAM",
-                    "Elli" to "MF3mGyEYCl7XYWbV9V6O",
-                    "Domi" to "AZnzlk1XvdvUeBnXmlld"
-                ).forEach { (name, id) ->
+                Voices.all.forEach { voice ->
                     FilterChip(
-                        selected = elevenVoice == id,
-                        onClick = { elevenVoice = id },
-                        label = { Text(name) }
+                        selected = settings.voicePreset.equals(voice.key, ignoreCase = true),
+                        onClick = { viewModel.setVoicePreset(voice.key) },
+                        label = { Text("${voice.emoji} ${voice.label}") }
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = elevenKey,
-                onValueChange = { elevenKey = it },
-                label = { Text("ElevenLabs API key (optional)") },
-                placeholder = { Text("paste your xi-api-key here") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = currentVoice.description,
+                color = Color(0xFFB6C4DA),
+                fontSize = 13.sp,
+                lineHeight = 19.sp
             )
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = elevenVoice,
-                onValueChange = { elevenVoice = it },
-                label = { Text("Voice ID") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(10.dp))
             Button(
-                onClick = {
-                    viewModel.updateElevenLabs(elevenKey, elevenVoice)
-                    Toast.makeText(context, "Premium voice settings saved", Toast.LENGTH_SHORT).show()
-                },
+                onClick = { viewModel.testVoice() },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Save ElevenLabs Voice") }
+            ) { Text("Test Selected Voice") }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Ye teeno built-in voices Android ke best available sweet female TTS engine se banti hain — koi external API key ki zaroorat nahi.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
         }
 
         Spacer(Modifier.height(16.dp))
@@ -520,7 +504,18 @@ fun VoiceAudioScreen(
             )
             InfoLine("Saved pitch", "%.2f".format(settings.voicePitch))
             InfoLine("Saved speed", "%.2f".format(settings.voiceRate))
+            InfoLine("Built-in voice", Voices.labelFor(settings.voicePreset))
             InfoLine("Auto-speak", if (settings.autoSpeak) "On" else "Off")
+            InfoLine(
+                "Continuous mic",
+                if (uiState.micActive) "ON — manual stop tak sun rahi hai" else "Off — tap mic to start",
+                if (uiState.micActive) Color(0xFF4ADE80) else Color(0xFF93A4BE)
+            )
+            InfoLine(
+                "Screen awareness",
+                if (settings.autoScreenAware) "ON — khud dekh rahi hai" else "OFF",
+                if (settings.autoScreenAware) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = { viewModel.testVoice() },
@@ -801,7 +796,48 @@ fun IntegrationsScreen(
             ) { Text(if (uiState.accessibilityEnabled) "Accessibility Settings" else "Enable Accessibility") }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Jab ON ho to Jarvis apps khol sakti hai, text par tap kar sakti hai, scroll/back/home kar sakti hai aur screen padh sakti hai.",
+                text = "Jab ON ho to Jarvis apps/Play Store se install kar sakti hai, text par tap kar sakti hai, scroll/back/home kar sakti hai, screen padh sakti hai aur khud bhi screen dekhti rehti hai.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Live Screen Awareness") {
+            SwitchRow(
+                title = "Automatic screen seeing",
+                subtitle = "Jab app on ho, Jarvis khud aapki screen ka text dekhti rehti hai aur usi ke hisaab se madad karti hai.",
+                checked = settings.autoScreenAware,
+                onCheckedChange = { viewModel.setAutoScreenAware(it) }
+            )
+            Spacer(Modifier.height(8.dp))
+            InfoLine(
+                "Status",
+                when {
+                    !settings.autoScreenAware -> "OFF"
+                    !uiState.accessibilityEnabled -> "ON — Accessibility enable karein"
+                    else -> "ON — dekh rahi hoon"
+                },
+                when {
+                    !settings.autoScreenAware -> Color(0xFFFBBF24)
+                    !uiState.accessibilityEnabled -> Color(0xFFFBBF24)
+                    else -> Color(0xFF4ADE80)
+                }
+            )
+            if (uiState.screenContext.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "👁 Abhi dikh raha: ${uiState.screenContext.take(140)}…",
+                    color = Color(0xFFB6C4DA),
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Jarvis apni app ke alawa doosri apps (jaise Free Fire, Play Store, Chrome) ka visible text bhi yaad rakhti hai, taake wapas aane par bina bole kaam kar sake. Apni hi screen ko woh context me nahi ginti.",
                 color = Color(0xFF93A4BE),
                 fontSize = 12.sp,
                 lineHeight = 18.sp
@@ -889,11 +925,12 @@ fun HelpSupportScreen(
 
     JarvisSubScreen(title = "Help", onBack = onBack) {
         JarvisSectionCard("How to use Jarvis") {
-            HelpTip("🎤 Bol kar baat karein", "Home par \"Tap to speak\" ya glowing mic dabayein, phir apni baat bolein.")
+            HelpTip("🎤 Bol kar baat karein", "Home par \"Tap to speak\" ya glowing mic dabayein, phir apni baat bolein. Mic ek baar ON ho to manual stop tak continuous sunta rehta hai.")
             HelpTip("⌨️ Type karein", "Neeche input bar me likh kar Send dabayein.")
             HelpTip("☰ Menu", "Top-left menu se profile, voice, privacy, workspaces, usage aur integrations kholein.")
             HelpTip("🎭 Moods", "Profile & Account me mood chunein: Girlfriend, Boyfriend, Boss, Assistant, Best Friend ya Comedy.")
             HelpTip("💾 Memory", "Apni personal baatein bataein — Jarvis unhein yaad rakhegi (Privacy screen se ON/OFF kar sakte hain).")
+            HelpTip("👁 Live Screen", "Jarvis app on hote hi khud aapki screen dekhti rehti hai (Integrations se ON/OFF karein).")
         }
 
         Spacer(Modifier.height(16.dp))
@@ -901,9 +938,10 @@ fun HelpSupportScreen(
         JarvisSectionCard("Example Commands") {
             listOf(
                 "Free Fire kholo",
+                "Play Store se Free Fire install karo",
                 "Instagram kholo",
                 "mujhe funny cats dikhao",
-                "meri screen padho",
+                "screen par kya hai?",
                 "neeche scroll karo",
                 "notifications kholo",
                 "screenshot lo",
@@ -931,8 +969,16 @@ fun HelpSupportScreen(
             )
             HelpTip(
                 "Jarvis bolti nahi",
-                "Voice & Audio Settings me \"Automatically speak replies\" ON karein aur \"Test Current Voice\" dabayein. " +
-                    "Best quality ke liye ElevenLabs API key add karein; warna Android Settings → Text-to-speech output me voice pack install karein."
+                "Voice & Audio Settings me \"Automatically speak replies\" ON karein, Built-in Voices me se Sweet/Soft/Bright chunein aur \"Test Selected Voice\" dabayein. " +
+                    "Missing voice pack ho to Android Settings → Text-to-speech output me install karein."
+            )
+            HelpTip(
+                "Mic baar baar off ho jata hai",
+                "Ab mic ek baar ON karne ke baad manual stop tak continuous ON rehta hai — bolne ke baad khud dobara sunna shuru kar deti hai. Thinking beep/awaz bhi band kar di gayi hai."
+            )
+            HelpTip(
+                "Play Store install nahi hota",
+                "Accessibility ON honi chahiye. \"Play Store se Free Fire install karo\" bolne par Jarvis Play Store page khol kar Install par khud tap karti hai."
             )
             HelpTip(
                 "Actions kaam nahi karte",

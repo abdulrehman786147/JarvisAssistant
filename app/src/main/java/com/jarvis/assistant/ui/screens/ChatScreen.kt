@@ -71,7 +71,7 @@ fun ChatScreen(
     val hasConversation = state.messages.any { it.role == ChatRole.USER }
 
     val onMicClick: () -> Unit = {
-        if (state.listenState == ListenState.LISTENING) {
+        if (state.micActive) {
             viewModel.stopListening()
         } else {
             if (!state.micPermissionGranted) onRequestMicPermission()
@@ -177,7 +177,7 @@ fun ChatScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 GlowingMicButton(
-                    isListening = state.listenState == ListenState.LISTENING,
+                    isListening = state.micActive,
                     onClick = onMicClick
                 )
                 Spacer(Modifier.height(10.dp))
@@ -262,7 +262,7 @@ fun ChatScreen(
         // ---------- Glowing input bar ----------
         InputBar(
             value = state.inputText,
-            isListening = state.listenState == ListenState.LISTENING,
+            isListening = state.micActive,
             onValueChange = { viewModel.onInputChanged(it) },
             onSend = { viewModel.sendCurrentInput() },
             onMic = onMicClick

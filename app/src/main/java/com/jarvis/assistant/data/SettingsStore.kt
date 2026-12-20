@@ -45,8 +45,8 @@ class SettingsStore(context: Context) {
             memoryEnabled = prefs.getBoolean(KEY_MEMORY_ENABLED, true),
             allowUrlActions = prefs.getBoolean(KEY_URL_ACTIONS, true),
             mood = prefs.getString(KEY_MOOD, "girlfriend") ?: "girlfriend",
-            elevenLabsApiKey = prefs.getString(KEY_ELEVEN_KEY, "") ?: "",
-            elevenLabsVoiceId = prefs.getString(KEY_ELEVEN_VOICE, "EXAVITQu4vr4xnSDxMaL") ?: "EXAVITQu4vr4xnSDxMaL",
+            voicePreset = prefs.getString(KEY_VOICE_PRESET, "sweet") ?: "sweet",
+            autoScreenAware = prefs.getBoolean(KEY_AUTO_SCREEN, true),
             availableModels = (prefs.getString(KEY_AVAILABLE_MODELS, "") ?: "")
                 .split("\n")
                 .map { it.trim() }
@@ -70,8 +70,8 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_MEMORY_ENABLED, settings.memoryEnabled)
             .putBoolean(KEY_URL_ACTIONS, settings.allowUrlActions)
             .putString(KEY_MOOD, settings.mood)
-            .putString(KEY_ELEVEN_KEY, settings.elevenLabsApiKey)
-            .putString(KEY_ELEVEN_VOICE, settings.elevenLabsVoiceId)
+            .putString(KEY_VOICE_PRESET, settings.voicePreset)
+            .putBoolean(KEY_AUTO_SCREEN, settings.autoScreenAware)
             .putString(KEY_AVAILABLE_MODELS, settings.availableModels.joinToString("\n"))
             .apply()
         _settings.value = settings.copy(
@@ -100,8 +100,8 @@ class SettingsStore(context: Context) {
         private const val KEY_MEMORY_ENABLED = "memory_enabled"
         private const val KEY_URL_ACTIONS = "url_actions"
         private const val KEY_MOOD = "mood"
-        private const val KEY_ELEVEN_KEY = "elevenlabs_api_key"
-        private const val KEY_ELEVEN_VOICE = "elevenlabs_voice_id"
+        private const val KEY_VOICE_PRESET = "voice_preset"
+        private const val KEY_AUTO_SCREEN = "auto_screen_aware"
         private const val KEY_AVAILABLE_MODELS = "available_models"
 
         const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
@@ -133,8 +133,10 @@ data class JarvisSettings(
     val memoryEnabled: Boolean = true,
     val allowUrlActions: Boolean = true,
     val mood: String = "girlfriend",
-    val elevenLabsApiKey: String = "",
-    val elevenLabsVoiceId: String = "EXAVITQu4vr4xnSDxMaL",
+    // Built-in voice preset: sweet, soft, bright
+    val voicePreset: String = "sweet",
+    // When ON, Jarvis automatically observes visible screen text while running
+    val autoScreenAware: Boolean = true,
     // Ordered list of models available for this API key.
     // Used to auto-switch to the next model when the current one is rate-limited/overloaded.
     val availableModels: List<String> = emptyList()

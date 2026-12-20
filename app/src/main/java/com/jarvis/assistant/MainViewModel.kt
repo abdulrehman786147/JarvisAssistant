@@ -16,9 +16,11 @@ import com.jarvis.assistant.data.ChatRole
 import com.jarvis.assistant.data.ConversationStore
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.Languages
+import com.jarvis.assistant.data.PlayStoreCatalog
 import com.jarvis.assistant.data.SavedWorkspace
 import com.jarvis.assistant.data.SettingsStore
 import com.jarvis.assistant.data.UsageStats
+import com.jarvis.assistant.data.Voices
 import com.jarvis.assistant.voice.ListenState
 import com.jarvis.assistant.voice.VoiceManager
 import kotlinx.coroutines.Job
@@ -34,7 +36,9 @@ data class UiState(
     val messages: List<ChatMessage> = emptyList(),
     val inputText: String = "",
     val listenState: ListenState = ListenState.IDLE,
+    val micActive: Boolean = false,
     val partialSpeech: String = "",
+    val screenContext: String = "",
     val statusMessage: String = "Ready",
     val micPermissionGranted: Boolean = false,
     val isTestingConnection: Boolean = false,
@@ -66,37 +70,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             settingsStore.settings.collect { s ->
-                _uiState.update { it.copy(settings = s) }
+                JarvisAccessibilityService.screenWatchEnabled = s.autoScreenAware
+                _uiState.update { st ->
+                    val ctx = if (s.autoScreenAware) st.screenContext else ""
+                    st.copy(settings = s, screenContext = ctx)
+                }
             }
         }
 
         voiceManager.onStateChanged = { state ->
-            _uiState.update {
-                it.copy(
-                    listenState = state,
-                    statusMessage = when (state) {
-                        ListenState.IDLE -> "Ready"
-                        ListenState.LISTENING -> "Listening..."
-                        ListenState.THINKING -> "Thinking..."
-                        ListenState.SPEAKING -> "Speaking..."
-                        ListenState.ERROR -> it.statusMessage
-                    }
-                )
+            _uiState.update { st ->
+                val status = when (state) {
+                    ListenState.IDLE -> if (st.micActive) "Sun rahi hoon..." else "Ready"
+                    ListenState.LISTENING -> "Sun rahi hoon..."
+                    ListenState.THINKING -> "Soch rahi hoon..."
+                    ListenState.SPEAKING -> "Bol rahi hoon..."
+                    ListenState.ERROR -> st.statusMessage
+                }
+                st.copy(listenState = state, statusMessage = status)
             }
         }
         voiceManager.onPartialResult = { partial ->
             _uiState.update { it.copy(partialSpeech = partial) }
         }
         voiceManager.onFinalResult = { text ->
-            _uiState.update { it.copy(partialSpeech = "", inputText = text) }
-            sendUserMessage(text)
+            // Ignore speech while a previous request is still being answered.
+            if (!_uiState.value.isProcessing) {
+                _uiState.update { it.copy(partialSpeech = "", inputText = "") }
+                sendUserMessage(text)
+            }
         }
         voiceManager.onError = { err ->
-            _uiState.update {
-                it.copy(
+            _uiState.update { st ->
+                st.copy(
                     statusMessage = err,
-                    listenState = if (it.listenState == ListenState.SPEAKING) ListenState.IDLE else ListenState.ERROR
+                    listenState = when {
+                        st.micActive -> ListenState.LISTENING
+                        st.listenState == ListenState.SPEAKING -> ListenState.IDLE
+                        else -> ListenState.ERROR
+                    }
                 )
+            }
+        }
+
+        // Keep live screen context in sync with the AccessibilityService observer.
+        val initial = settingsStore.read()
+        JarvisAccessibilityService.screenWatchEnabled = initial.autoScreenAware
+        viewModelScope.launch {
+            while (true) {
+                val s = settingsStore.read()
+                JarvisAccessibilityService.screenWatchEnabled = s.autoScreenAware
+                val ctx = if (s.autoScreenAware) JarvisAccessibilityService.freshScreenText() else ""
+                _uiState.update { st ->
+                    if (st.screenContext != ctx) st.copy(screenContext = ctx) else st
+                }
+                delay(1500)
             }
         }
 
@@ -139,12 +167,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Starts a fresh chat (keeps persistent personal memories). */
     fun newChat() {
         voiceManager.stopSpeaking()
+        voiceManager.stopListening()
         conversationStore.incrementChatsStarted()
         _uiState.update {
             it.copy(
                 messages = emptyList(),
                 inputText = "",
                 partialSpeech = "",
+                micActive = false,
                 listenState = ListenState.IDLE,
                 statusMessage = "New chat"
             )
@@ -179,18 +209,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun updateElevenLabs(apiKey: String, voiceId: String) {
+    /** Selects one of the built-in voice presets (sweet / soft / bright). */
+    fun setVoicePreset(presetKey: String) {
+        val voice = Voices.byKey(presetKey)
         val cur = settingsStore.read()
         settingsStore.save(
             cur.copy(
-                elevenLabsApiKey = apiKey.trim(),
-                elevenLabsVoiceId = voiceId.trim().ifBlank { "EXAVITQu4vr4xnSDxMaL" }
+                voicePreset = voice.key,
+                voicePitch = voice.pitch,
+                voiceRate = voice.rate
             )
         )
+        _uiState.update { it.copy(statusMessage = "Voice: ${voice.label}") }
+    }
+
+    fun setAutoScreenAware(enabled: Boolean) {
+        settingsStore.save(settingsStore.read().copy(autoScreenAware = enabled))
+        JarvisAccessibilityService.setScreenWatch(enabled)
         _uiState.update {
             it.copy(
-                statusMessage = if (apiKey.isBlank()) "Using best Android female voice"
-                else "ElevenLabs premium voice enabled"
+                screenContext = if (enabled) it.screenContext else "",
+                statusMessage = if (enabled) "Screen awareness ON — Jarvis dekh rahi hai" else "Screen awareness OFF"
             )
         }
     }
@@ -203,12 +242,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun testVoice() {
         val s = settingsStore.read()
         voiceManager.speak(
-            "Assalam o alaikum jaan! Main Jarvis hoon, tumhari pyari AI companion. Kaisi ho tum?",
+            "Assalam o alaikum jaan! Main Jarvis hoon, tumhari pyari AI companion. Kaisi ho tum? Aaj tumhara din kaisa gaya?",
             s.language,
             s.voicePitch,
             s.voiceRate,
-            s.elevenLabsApiKey,
-            s.elevenLabsVoiceId
+            s.voicePreset
         )
     }
 
@@ -427,17 +465,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(statusMessage = "Microphone permission not granted.") }
             return
         }
-        _uiState.update { it.copy(partialSpeech = "", listenState = ListenState.LISTENING, statusMessage = "Listening...") }
+        _uiState.update {
+            it.copy(
+                partialSpeech = "",
+                micActive = true,
+                listenState = ListenState.LISTENING,
+                statusMessage = "Sun rahi hoon..."
+            )
+        }
         voiceManager.startListening(state.settings.language)
     }
 
     fun stopListening() {
         voiceManager.stopListening()
-        _uiState.update { it.copy(listenState = ListenState.IDLE, statusMessage = "Ready") }
+        _uiState.update {
+            it.copy(
+                micActive = false,
+                partialSpeech = "",
+                listenState = if (it.listenState == ListenState.SPEAKING) ListenState.SPEAKING else ListenState.IDLE,
+                statusMessage = if (it.listenState == ListenState.SPEAKING) "Bol rahi hoon..." else "Ready"
+            )
+        }
     }
 
     fun stopSpeaking() {
         voiceManager.stopSpeaking()
+        if (_uiState.value.micActive) {
+            _uiState.update { it.copy(listenState = ListenState.LISTENING, statusMessage = "Sun rahi hoon...") }
+        }
     }
 
     fun sendCurrentInput() {
@@ -459,10 +514,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 messages = it.messages + userMsg,
                 isProcessing = true,
+                partialSpeech = "",
                 listenState = ListenState.THINKING,
-                statusMessage = "Thinking..."
+                statusMessage = "Soch rahi hoon..."
             )
         }
+        // Mic stays active (micActive flag stays true); just pause capture while thinking.
+        voiceManager.pauseRecognition()
         conversationStore.incrementUserMessages()
         persistMessages()
         refreshMemoryState()
@@ -470,24 +528,86 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!settings.isConfigured()) {
             val err = "API key is missing. Open Settings, paste your API key, set base URL/model, then tap Test Connection."
             appendAssistant(err, speak = false)
-            _uiState.update { it.copy(isProcessing = false, listenState = ListenState.ERROR, statusMessage = err) }
+            resumeOrError(err)
             return
         }
 
         viewModelScope.launch {
             val history = _uiState.value.messages
             val memories = if (settings.memoryEnabled) conversationStore.loadMemories() else emptyList()
-            when (val result = llmClient.send(settings, history, text, memories)) {
+            val screenCtx = if (settings.autoScreenAware) {
+                JarvisAccessibilityService.freshScreenText().take(1200)
+            } else ""
+            when (val result = llmClient.send(settings, history, text, memories, screenCtx)) {
                 is LlmResult.Success -> {
                     applyModelSwitch(settings, result.modelUsed)
-                    handleAction(result.action)
+                    handleAction(maybeFixInstallAction(text, result.action, settings))
                 }
                 is LlmResult.Error -> {
                     appendAssistant("Error: ${result.message}", speak = false)
-                    _uiState.update { it.copy(isProcessing = false, listenState = ListenState.ERROR, statusMessage = result.message) }
+                    resumeOrError(result.message)
                 }
             }
         }
+    }
+
+    /** If mic session is active, keep listening; otherwise show the error state. */
+    private fun resumeOrError(message: String) {
+        val s = settingsStore.read()
+        if (_uiState.value.micActive) {
+            voiceManager.resumeRecognition(s.language)
+            _uiState.update {
+                it.copy(
+                    isProcessing = false,
+                    listenState = ListenState.LISTENING,
+                    statusMessage = "Sun rahi hoon..."
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(isProcessing = false, listenState = ListenState.ERROR, statusMessage = message)
+            }
+        }
+    }
+
+    /**
+     * Makes sure "Play Store khol kar Free Fire install karo" always becomes an
+     * install_app action even if the model replied with speak_only/open_app.
+     */
+    private fun maybeFixInstallAction(
+        userText: String,
+        action: JarvisAction,
+        settings: JarvisSettings
+    ): JarvisAction {
+        val lower = userText.lowercase()
+        val wantsInstall = lower.contains("install") || lower.contains("download") ||
+            lower.contains("ڈاؤن لوڈ") || lower.contains("انسٹال")
+        if (!wantsInstall) return action
+
+        val targetLower = action.target?.trim()?.lowercase().orEmpty()
+        val storeTarget = targetLower.contains("vending") || targetLower.contains("play store") ||
+            targetLower.contains("playstore") || targetLower.contains("google play")
+        val appName = PlayStoreCatalog.extractKnownApp(userText)
+            ?: action.target?.trim()?.takeIf { it.isNotBlank() && !storeTarget }
+            ?: return action
+
+        val a = action.action.lowercase()
+        val isInstall = a in setOf("install_app", "play_store_install", "install_from_play_store", "open_play_store")
+        val canOverride = a.isBlank() || a == "speak_only" || isInstall || a == "open_app" || a == "open_url"
+        if (!canOverride) return action
+
+        val display = PlayStoreCatalog.canonicalName(appName)
+        val defaultReply = if (settings.language == "en") {
+            "Sure jaan, installing $display from Play Store now ✨ Hang on a second."
+        } else {
+            "Haan jaan, Play Store se $display install kar rahi hoon ✨ Thoda wait karo."
+        }
+        val keepReply = a == "install_app" && action.reply.isNotBlank()
+        return action.copy(
+            action = "install_app",
+            target = display,
+            reply = if (keepReply) action.reply else defaultReply
+        )
     }
 
     private fun handleAction(action: JarvisAction) {
@@ -502,7 +622,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         // Execute device action if needed
         val actionResult: ActionResult? = when (actionName) {
-            "open_app", "click_text", "scroll", "scroll_down", "scroll_up", "type_text",
+            "open_app", "install_app", "play_store_install", "install_from_play_store",
+            "open_play_store", "click_text", "scroll", "scroll_down", "scroll_up", "type_text",
             "back", "home", "recents", "recent_apps", "notifications", "notification_shade",
             "quick_settings", "lock_screen", "screenshot", "power_menu", "open_settings",
             "read_screen" -> {
@@ -547,20 +668,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         appendAssistant(finalReply, speak = settings.autoSpeak, actionSummary = actionSummary, language = action.language)
 
-        _uiState.update { it.copy(isProcessing = false) }
-
         if (settings.autoSpeak) {
+            _uiState.update { it.copy(isProcessing = false) }
             val speakLang = action.language?.let { bcpToShort(it) } ?: settings.language
             voiceManager.speak(
                 finalReply,
                 speakLang,
                 settings.voicePitch,
                 settings.voiceRate,
-                settings.elevenLabsApiKey,
-                settings.elevenLabsVoiceId
+                settings.voicePreset
             )
+        } else if (_uiState.value.micActive) {
+            // Continuous mic: resume listening right away after replying silently.
+            voiceManager.resumeRecognition(settings.language)
+            _uiState.update {
+                it.copy(
+                    isProcessing = false,
+                    listenState = ListenState.LISTENING,
+                    statusMessage = "Sun rahi hoon..."
+                )
+            }
         } else {
-            _uiState.update { it.copy(listenState = ListenState.IDLE, statusMessage = "Ready") }
+            _uiState.update {
+                it.copy(isProcessing = false, listenState = ListenState.IDLE, statusMessage = "Ready")
+            }
         }
     }
 

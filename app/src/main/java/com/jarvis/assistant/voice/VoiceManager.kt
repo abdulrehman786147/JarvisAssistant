@@ -2,7 +2,7 @@ package com.jarvis.assistant.voice
 
 import android.content.Context
 import android.content.Intent
-import android.media.MediaPlayer
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,32 +12,45 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
-import com.google.gson.JsonObject
 import com.jarvis.assistant.data.Languages
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.File
-import java.io.IOException
+import com.jarvis.assistant.data.Voices
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 enum class ListenState { IDLE, LISTENING, THINKING, SPEAKING, ERROR }
 
+/**
+ * Voice engine for Jarvis:
+ * - Sweet built-in female TTS profiles (Sweet / Soft / Bright) — no external API needed.
+ * - Continuous hands-free microphone: once started, listening auto-restarts after every
+ *   utterance/error and stays active until the user manually turns the mic off.
+ * - System speech-recognizer beeps are silenced around each recognition start.
+ */
 class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
     private var tts: TextToSpeech? = TextToSpeech(context.applicationContext, this)
     private var recognizer: SpeechRecognizer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager = context.applicationContext
+        .getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     @Volatile private var ttsReady = false
+    @Volatile private var ttsInitFinished = false
     @Volatile private var pendingSpeak: String? = null
     @Volatile private var pendingLang: String? = null
     @Volatile private var pendingPitch: Float = 1.12f
     @Volatile private var pendingRate: Float = 1.02f
+    @Volatile private var pendingPreset: String = "sweet"
 
-    private var elevenPlayer: MediaPlayer? = null
+    @Volatile private var continuousListening = false
+    @Volatile private var listeningLanguage: String? = null
+    private var recognizerGeneration = 0
+    private var restartRunnable: Runnable? = null
+    private var speechResumeRunnable: Runnable? = null
+    private var ttsFinishRunnable: Runnable? = null
+    @Volatile private var ignoreTtsDoneUntil = 0L
+
+    private val savedVolumes = HashMap<Int, Int>()
+    private var restoreSoundsRunnable: Runnable? = null
 
     var onStateChanged: ((ListenState) -> Unit)? = null
     var onPartialResult: ((String) -> Unit)? = null
@@ -46,6 +59,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     var onTtsDone: (() -> Unit)? = null
 
     override fun onInit(status: Int) {
+        ttsInitFinished = true
         ttsReady = status == TextToSpeech.SUCCESS
         if (ttsReady) {
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -53,74 +67,105 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                     mainHandler.post { onStateChanged?.invoke(ListenState.SPEAKING) }
                 }
                 override fun onDone(utteranceId: String?) {
-                    mainHandler.post {
-                        onStateChanged?.invoke(ListenState.IDLE)
-                        onTtsDone?.invoke()
-                    }
+                    onTtsFinished()
                 }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     mainHandler.post {
-                        onStateChanged?.invoke(ListenState.ERROR)
-                        onError?.invoke("TTS error while speaking.")
+                        if (continuousListening) {
+                            resumeRecognition()
+                        } else {
+                            onStateChanged?.invoke(ListenState.ERROR)
+                            onError?.invoke("TTS error while speaking.")
+                        }
                     }
                 }
                 override fun onError(utteranceId: String?, errorCode: Int) {
                     mainHandler.post {
-                        onStateChanged?.invoke(ListenState.ERROR)
-                        onError?.invoke("TTS error (code $errorCode).")
+                        if (continuousListening) {
+                            resumeRecognition()
+                        } else {
+                            onStateChanged?.invoke(ListenState.ERROR)
+                            onError?.invoke("TTS error (code $errorCode).")
+                        }
                     }
                 }
             })
             // Speak any pending utterance that arrived before TTS was ready
             val pending = pendingSpeak
             val lang = pendingLang
+            val preset = pendingPreset
             if (!pending.isNullOrBlank()) {
                 pendingSpeak = null
                 pendingLang = null
-                speakLocal(pending, lang, pendingPitch, pendingRate)
+                speakLocal(pending, lang, pendingPitch, pendingRate, preset)
             }
         } else {
             Log.e(TAG, "TTS init failed with status=$status")
+            pendingSpeak = null
+            pendingLang = null
+            if (continuousListening) {
+                resumeRecognition()
+            } else {
+                onStateChanged?.invoke(ListenState.IDLE)
+            }
         }
     }
 
     /**
-     * Speaks a reply. If an ElevenLabs API key is configured, uses the premium
-     * natural voice first and silently falls back to the best local female TTS voice.
+     * Speaks a reply with the selected built-in voice preset.
+     * While Jarvis speaks, recognition is paused; if the mic session is active
+     * (continuous listening), it automatically resumes when speech finishes.
      */
     fun speak(
         text: String,
         languageTag: String?,
         pitch: Float = 1.12f,
         rate: Float = 1.02f,
-        elevenLabsKey: String? = null,
-        elevenLabsVoiceId: String? = null
+        voicePreset: String = "sweet"
     ) {
         if (text.isBlank()) return
-        val key = elevenLabsKey?.trim().orEmpty()
-        if (key.isNotBlank()) {
-            speakElevenLabs(text, key, elevenLabsVoiceId, languageTag, pitch, rate)
-        } else {
-            speakLocal(text, languageTag, pitch, rate)
-        }
+        speakLocal(text, languageTag, pitch, rate, voicePreset)
     }
 
-    private fun speakLocal(text: String, languageTag: String?, pitch: Float, rate: Float) {
+    private fun speakLocal(
+        text: String,
+        languageTag: String?,
+        pitch: Float,
+        rate: Float,
+        voicePreset: String
+    ) {
         if (text.isBlank()) return
         if (!ttsReady) {
+            if (ttsInitFinished) {
+                // TTS engine unavailable: skip speech but keep continuous mic alive.
+                mainHandler.post {
+                    onError?.invoke("No TTS engine available on this device.")
+                    if (continuousListening) {
+                        resumeRecognition()
+                    } else {
+                        onStateChanged?.invoke(ListenState.IDLE)
+                    }
+                }
+                return
+            }
             pendingSpeak = text
             pendingLang = languageTag
             pendingPitch = pitch
             pendingRate = rate
+            pendingPreset = voicePreset
             return
         }
         val engine = tts ?: return
+
+        // Don't let the recognizer hear Jarvis's own voice; UI mic stays active and
+        // recognition auto-resumes after TTS completes.
+        pauseRecognitionInternal()
+
         val locale = resolveLocale(languageTag)
         var usedLocale = locale
         val result = engine.setLanguage(locale)
         if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-            // Fallback to default/device locale
             val fallback = Locale.getDefault()
             usedLocale = fallback
             val fallbackResult = engine.setLanguage(fallback)
@@ -128,123 +173,62 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 mainHandler.post {
                     onError?.invoke("No TTS voice available for ${locale.displayLanguage}. Install a TTS voice pack in Android settings.")
                 }
-                // Still try to speak with whatever the engine has
             } else {
                 mainHandler.post {
                     onError?.invoke("TTS voice for ${locale.displayLanguage} not installed; using ${fallback.displayLanguage} instead.")
                 }
             }
         }
-        // Sweet, feminine, slightly fast voice for Jarvis
-        applySweetVoice(engine, usedLocale, pitch.coerceIn(0.6f, 1.8f), rate.coerceIn(0.5f, 2.0f))
+        applyVoiceProfile(engine, usedLocale, pitch, rate, voicePreset)
         mainHandler.post { onStateChanged?.invoke(ListenState.SPEAKING) }
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_utterance_${System.currentTimeMillis()}")
+        val speakResult = try {
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_utterance_${System.currentTimeMillis()}")
+        } catch (e: Exception) {
+            Log.w(TAG, "TTS speak failed", e)
+            TextToSpeech.ERROR
+        }
+        if (speakResult == TextToSpeech.ERROR) {
+            onTtsFinished()
+        }
     }
 
-    private fun speakElevenLabs(
-        text: String,
-        apiKey: String,
-        voiceId: String?,
-        languageTag: String?,
-        pitch: Float,
-        rate: Float
-    ) {
-        stopSpeaking()
-        mainHandler.post { onStateChanged?.invoke(ListenState.SPEAKING) }
-        Thread {
-            try {
-                val vid = voiceId?.trim()?.takeIf { it.isNotBlank() } ?: DEFAULT_ELEVEN_VOICE
-                val url = "https://api.elevenlabs.io/v1/text-to-speech/$vid?output_format=mp3_44100_128"
-                val body = JsonObject().apply {
-                    addProperty("text", text)
-                    addProperty("model_id", "eleven_multilingual_v2")
-                    add("voice_settings", JsonObject().apply {
-                        addProperty("stability", 0.38)
-                        addProperty("similarity_boost", 0.82)
-                        addProperty("style", 0.38)
-                        addProperty("use_speaker_boost", true)
-                    })
-                }
-                val request = Request.Builder()
-                    .url(url)
-                    .addHeader("xi-api-key", apiKey)
-                    .addHeader("Content-Type", "application/json")
-                    .post(body.toString().toRequestBody(JSON_MEDIA))
-                    .build()
-                elevenClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        val detail = response.body?.string()?.take(180).orEmpty()
-                        throw IOException("HTTP ${response.code} ${detail}")
-                    }
-                    val bytes = response.body?.bytes() ?: throw IOException("empty audio response")
-                    if (bytes.isEmpty()) throw IOException("empty audio response")
-                    val file = File(context.cacheDir, "jarvis_eleven_${System.currentTimeMillis()}.mp3")
-                    file.writeBytes(bytes)
-                    mainHandler.post { playAudioFile(file) }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "ElevenLabs TTS failed, falling back to device voice", e)
-                mainHandler.post {
-                    onError?.invoke("Premium voice unavailable (${e.message ?: "network"}), using device voice.")
-                    speakLocal(text, languageTag, pitch, rate)
-                }
-            }
-        }.start()
-    }
-
-    private fun playAudioFile(file: File) {
-        try {
-            releaseElevenPlayer()
-            val player = MediaPlayer()
-            elevenPlayer = player
-            player.setDataSource(file.absolutePath)
-            player.setOnPreparedListener { it.start() }
-            player.setOnCompletionListener {
-                it.release()
-                if (elevenPlayer === it) elevenPlayer = null
-                file.delete()
+    private fun onTtsFinished() {
+        if (System.currentTimeMillis() < ignoreTtsDoneUntil) return
+        ttsFinishRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            ttsFinishRunnable = null
+            if (System.currentTimeMillis() < ignoreTtsDoneUntil) return@Runnable
+            if (continuousListening) {
+                resumeRecognition()
+            } else {
                 onStateChanged?.invoke(ListenState.IDLE)
                 onTtsDone?.invoke()
             }
-            player.setOnErrorListener { mp, _, _ ->
-                mp.release()
-                if (elevenPlayer === mp) elevenPlayer = null
-                file.delete()
-                onStateChanged?.invoke(ListenState.ERROR)
-                onError?.invoke("Could not play premium voice audio.")
-                true
-            }
-            player.prepareAsync()
-        } catch (e: Exception) {
-            file.delete()
-            onStateChanged?.invoke(ListenState.ERROR)
-            onError?.invoke("Could not play premium voice audio: ${e.message}")
         }
-    }
-
-    private fun releaseElevenPlayer() {
-        try {
-            elevenPlayer?.stop()
-            elevenPlayer?.release()
-        } catch (_: Exception) {
-        }
-        elevenPlayer = null
+        ttsFinishRunnable = runnable
+        mainHandler.postDelayed(runnable, 120)
     }
 
     /**
-     * Picks the sweetest, highest-quality feminine voice available for the locale:
-     * prefers explicit "female" voices, neural/network high-quality voices and
-     * common Google TTS female voice ids, and tunes pitch/rate.
+     * Picks the sweetest, highest-quality feminine voice available matching the
+     * chosen preset (Sweet / Soft / Bright) and tunes pitch/rate.
      */
-    private fun applySweetVoice(engine: TextToSpeech, locale: Locale, pitch: Float, rate: Float) {
+    private fun applyVoiceProfile(
+        engine: TextToSpeech,
+        locale: Locale,
+        pitch: Float,
+        rate: Float,
+        presetKey: String
+    ) {
         try {
-            engine.setPitch(pitch)
-            engine.setSpeechRate(rate)
+            engine.setPitch(pitch.coerceIn(0.6f, 1.8f))
+            engine.setSpeechRate(rate.coerceIn(0.5f, 2.0f))
             val voices = engine.voices ?: return
             val matching = voices.filter {
                 it.locale.language.equals(locale.language, ignoreCase = true)
             }
             if (matching.isEmpty()) return
+            val preset = Voices.byKey(presetKey)
             val best = matching.maxByOrNull { voice ->
                 val name = voice.name.lowercase()
                 val features = try {
@@ -253,15 +237,25 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                     emptyList()
                 }
                 var score = 0
-                if (features.any { it.contains("female") }) score += 120
-                if (name.contains("female")) score += 120
+                if (features.any { it.contains("female") }) score += 140
+                if (name.contains("female")) score += 140
                 // Common Google TTS female voice ids, e.g. en-us-x-sfg-local
-                if (name.contains("-sfg") || name.contains("sfg-") || name.contains("tpf") || name.contains("gba")) score += 60
-                if (name.contains("network") || name.contains("neural")) score += 45
-                if (name.contains("male") && !name.contains("female")) score -= 100
-                if (features.any { it.contains("male") } && features.none { it.contains("female") }) score -= 100
+                if (name.contains("-sfg") || name.contains("sfg-") || name.contains("tpf") || name.contains("gba")) score += 70
+                if (name.contains("male") && !name.contains("female")) score -= 180
+                if (features.any { it.contains("male") } && features.none { it.contains("female") }) score -= 180
+
+                val network = name.contains("network") || name.contains("neural") ||
+                    features.any { it.contains("network") || it.contains("neural") }
+                val offline = !voice.isNetworkConnectionRequired || name.contains("local")
+                when {
+                    preset.key == "bright" -> if (network) score += 80 else score += 10
+                    preset.key == "soft" -> if (offline) score += 45 else score += 15
+                    else -> {
+                        if (network) score += 55
+                        if (offline) score += 20
+                    }
+                }
                 if (voice.locale.country.equals(locale.country, ignoreCase = true)) score += 20
-                if (!voice.isNetworkConnectionRequired) score += 15
                 score += voice.quality
                 score
             }
@@ -273,64 +267,124 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    fun stopSpeaking() {
-        try {
-            tts?.stop()
-        } catch (_: Exception) {}
-        releaseElevenPlayer()
-        onStateChanged?.invoke(ListenState.IDLE)
-    }
+    // -----------------------------------------------------------------------
+    // Continuous microphone listening
+    // -----------------------------------------------------------------------
 
-    fun isSpeaking(): Boolean = tts?.isSpeaking == true || elevenPlayer?.isPlaying == true
-
+    /**
+     * Starts a continuous mic session: listens, sends each phrase, and keeps
+     * listening again automatically until [stopListening] is called manually.
+     */
     fun startListening(languageTag: String?) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             onError?.invoke("Speech recognition is not available on this device.")
             onStateChanged?.invoke(ListenState.ERROR)
             return
         }
-        stopListening()
-        stopSpeaking()
+        continuousListening = true
+        listeningLanguage = languageTag
+        cancelRestart()
+        cancelSpeechResume()
+        ttsFinishRunnable?.let { mainHandler.removeCallbacks(it) }
+        ttsFinishRunnable = null
+        ignoreTtsDoneUntil = System.currentTimeMillis() + 600
+        stopTtsOnly()
+        beginRecognition(languageTag)
+    }
 
-        val sr = SpeechRecognizer.createSpeechRecognizer(context)
+    /** Pauses recognition (e.g. while Jarvis is thinking) but keeps mic session active. */
+    fun pauseRecognition() {
+        cancelRestart()
+        cancelSpeechResume()
+        recognizerGeneration++
+        destroyRecognizerOnly()
+    }
+
+    /** Resumes continuous recognition if the mic session is still active. */
+    fun resumeRecognition(languageTag: String? = null) {
+        if (!continuousListening) return
+        if (!languageTag.isNullOrBlank()) listeningLanguage = languageTag
+        cancelSpeechResume()
+        if (isTtsSpeaking()) return
+        val runnable = Runnable {
+            speechResumeRunnable = null
+            if (continuousListening && !isTtsSpeaking()) {
+                beginRecognition(listeningLanguage)
+            }
+        }
+        speechResumeRunnable = runnable
+        mainHandler.postDelayed(runnable, 220)
+    }
+
+    private fun beginRecognition(languageTag: String?) {
+        if (!continuousListening) return
+        cancelRestart()
+        recognizerGeneration++
+        val gen = recognizerGeneration
+        destroyRecognizerOnly()
+
+        // Mute the system "ding" the speech recognizer plays on start.
+        silenceForBeep()
+
+        val sr = try {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } catch (e: Exception) {
+            onError?.invoke("Could not start microphone: ${e.message}")
+            onStateChanged?.invoke(ListenState.ERROR)
+            return
+        }
         recognizer = sr
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
-                mainHandler.post { onStateChanged?.invoke(ListenState.LISTENING) }
+                mainHandler.post {
+                    if (gen != recognizerGeneration || !continuousListening) return@post
+                    onStateChanged?.invoke(ListenState.LISTENING)
+                }
             }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {
-                mainHandler.post { onStateChanged?.invoke(ListenState.THINKING) }
+                // Keep listening — results arrive next; never shut the mic off here.
+                // Mute the recognizer's end chime too so no "thinking" sound is heard.
+                mainHandler.post { silenceForBeep(350L) }
             }
             override fun onError(error: Int) {
-                val msg = when (error) {
-                    SpeechRecognizer.ERROR_AUDIO -> "Audio recording error."
-                    SpeechRecognizer.ERROR_CLIENT -> "Speech client error."
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission denied."
-                    SpeechRecognizer.ERROR_NETWORK -> "Network error during speech recognition."
-                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network timeout during speech recognition."
-                    SpeechRecognizer.ERROR_NO_MATCH -> "Didn't catch that. Please try again."
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer is busy."
-                    SpeechRecognizer.ERROR_SERVER -> "Speech server error."
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected. Please try again."
-                    else -> "Speech recognition error ($error)."
-                }
                 mainHandler.post {
-                    onStateChanged?.invoke(ListenState.ERROR)
-                    onError?.invoke(msg)
+                    if (gen != recognizerGeneration || !continuousListening) return@post
+                    val fatal = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
+                    if (fatal) {
+                        continuousListening = false
+                        onStateChanged?.invoke(ListenState.ERROR)
+                        onError?.invoke("Microphone permission is required for voice input.")
+                    } else {
+                        // Silence/no-match/network/busy errors are normal in continuous
+                        // mode: quietly restart without any beep or "thinking" sound.
+                        val delayMs = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH -> 250L
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 300L
+                            SpeechRecognizer.ERROR_NETWORK,
+                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                            SpeechRecognizer.ERROR_SERVER -> 900L
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 800L
+                            else -> 500L
+                        }
+                        scheduleRestart(delayMs, gen)
+                    }
                 }
             }
             override fun onResults(results: Bundle?) {
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val text = matches?.firstOrNull()?.trim().orEmpty()
                 mainHandler.post {
+                    if (gen != recognizerGeneration || !continuousListening) return@post
                     if (text.isNotBlank()) {
+                        // ViewModel may call pauseRecognition() inside this callback
+                        // while it processes the reply (mic stays active).
                         onFinalResult?.invoke(text)
-                    } else {
-                        onStateChanged?.invoke(ListenState.ERROR)
-                        onError?.invoke("No speech recognized.")
+                    }
+                    if (continuousListening && gen == recognizerGeneration) {
+                        scheduleRestart(350L, gen)
                     }
                 }
             }
@@ -338,7 +392,10 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val text = matches?.firstOrNull()?.trim().orEmpty()
                 if (text.isNotBlank()) {
-                    mainHandler.post { onPartialResult?.invoke(text) }
+                    mainHandler.post {
+                        if (gen != recognizerGeneration || !continuousListening) return@post
+                        onPartialResult?.invoke(text)
+                    }
                 }
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -353,34 +410,161 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, tag)
             }
-            // Allow mixed-language recognition to work better on many devices
             putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+            // Natural pause tolerance so continuous mode stops less often.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 800L)
         }
 
         try {
             sr.startListening(intent)
         } catch (e: Exception) {
-            onError?.invoke("Could not start microphone: ${e.message}")
-            onStateChanged?.invoke(ListenState.ERROR)
+            scheduleRestart(800L, gen)
         }
     }
 
-    fun stopListening() {
-        try {
-            recognizer?.stopListening()
-            recognizer?.cancel()
-            recognizer?.destroy()
-        } catch (_: Exception) {}
-        recognizer = null
+    private fun scheduleRestart(delayMs: Long, fromGen: Int) {
+        if (!continuousListening) return
+        // If ViewModel paused recognition during processing, a newer generation exists.
+        if (fromGen != recognizerGeneration) return
+        cancelRestart()
+        val runnable = Runnable {
+            restartRunnable = null
+            if (continuousListening && fromGen == recognizerGeneration && !isTtsSpeaking()) {
+                beginRecognition(listeningLanguage)
+            }
+        }
+        restartRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
     }
 
+    private fun cancelRestart() {
+        restartRunnable?.let { mainHandler.removeCallbacks(it) }
+        restartRunnable = null
+    }
+
+    private fun cancelSpeechResume() {
+        speechResumeRunnable?.let { mainHandler.removeCallbacks(it) }
+        speechResumeRunnable = null
+    }
+
+    private fun destroyRecognizerOnly() {
+        val r = recognizer
+        recognizer = null
+        try {
+            r?.cancel()
+            r?.destroy()
+        } catch (_: Exception) {}
+    }
+
+    /** Stops the microphone session completely (manual mic OFF). */
+    fun stopListening() {
+        continuousListening = false
+        cancelRestart()
+        cancelSpeechResume()
+        recognizerGeneration++
+        destroyRecognizerOnly()
+        if (isTtsSpeaking()) {
+            onStateChanged?.invoke(ListenState.SPEAKING)
+        } else {
+            onStateChanged?.invoke(ListenState.IDLE)
+        }
+    }
+
+    /**
+     * Temporarily pauses recognition for processing. Only call [pauseRecognition]
+     * when the mic should stay active afterwards (continuous mode).
+     */
+    private fun pauseRecognitionInternal() {
+        cancelRestart()
+        cancelSpeechResume()
+        recognizerGeneration++
+        destroyRecognizerOnly()
+    }
+
+    // -----------------------------------------------------------------------
+    // Recognition beep muting
+    // -----------------------------------------------------------------------
+
+    private fun silenceForBeep(durationMs: Long = 450L) {
+        val am = audioManager ?: return
+        try {
+            if (savedVolumes.isEmpty()) {
+                for (stream in BEEP_STREAMS) {
+                    try {
+                        savedVolumes[stream] = am.getStreamVolume(stream)
+                    } catch (_: Exception) {}
+                }
+                for (stream in savedVolumes.keys.toList()) {
+                    try {
+                        am.setStreamVolume(stream, 0, 0)
+                    } catch (_: Exception) {}
+                }
+            }
+            restoreSoundsRunnable?.let { mainHandler.removeCallbacks(it) }
+            val restore = Runnable {
+                restoreSoundsRunnable = null
+                restoreSystemSounds()
+            }
+            restoreSoundsRunnable = restore
+            mainHandler.postDelayed(restore, durationMs)
+        } catch (_: Exception) {
+            restoreSystemSounds()
+        }
+    }
+
+    private fun restoreSystemSounds() {
+        val am = audioManager ?: return
+        if (savedVolumes.isEmpty()) return
+        val copy = HashMap(savedVolumes)
+        savedVolumes.clear()
+        for ((stream, vol) in copy) {
+            try {
+                am.setStreamVolume(stream, vol, 0)
+            } catch (_: Exception) {}
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Speech output control
+    // -----------------------------------------------------------------------
+
+    private fun stopTtsOnly() {
+        try {
+            tts?.stop()
+        } catch (_: Exception) {}
+    }
+
+    fun stopSpeaking() {
+        cancelSpeechResume()
+        ttsFinishRunnable?.let { mainHandler.removeCallbacks(it) }
+        ttsFinishRunnable = null
+        ignoreTtsDoneUntil = System.currentTimeMillis() + 300
+        stopTtsOnly()
+        if (continuousListening) {
+            resumeRecognition()
+        } else {
+            onStateChanged?.invoke(ListenState.IDLE)
+        }
+    }
+
+    fun isSpeaking(): Boolean = tts?.isSpeaking == true
+
+    private fun isTtsSpeaking(): Boolean = tts?.isSpeaking == true
+
     fun shutdown() {
-        stopListening()
+        continuousListening = false
+        cancelRestart()
+        cancelSpeechResume()
+        restoreSoundsRunnable?.let { mainHandler.removeCallbacks(it) }
+        restoreSystemSounds()
+        recognizerGeneration++
+        destroyRecognizerOnly()
         try {
             tts?.stop()
             tts?.shutdown()
         } catch (_: Exception) {}
-        releaseElevenPlayer()
         tts = null
         ttsReady = false
     }
@@ -403,14 +587,11 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
     companion object {
         private const val TAG = "VoiceManager"
-        private const val DEFAULT_ELEVEN_VOICE = "EXAVITQu4vr4xnSDxMaL" // Bella
-        private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
-        private val elevenClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .writeTimeout(15, TimeUnit.SECONDS)
-                .build()
-        }
+        private val BEEP_STREAMS = listOf(
+            AudioManager.STREAM_SYSTEM,
+            AudioManager.STREAM_NOTIFICATION,
+            AudioManager.STREAM_RING,
+            AudioManager.STREAM_MUSIC
+        )
     }
 }

@@ -67,7 +67,8 @@ class LlmClient {
         settings: JarvisSettings,
         history: List<ChatMessage>,
         userText: String,
-        memories: List<String> = emptyList()
+        memories: List<String> = emptyList(),
+        screenContext: String = ""
     ): LlmResult = withContext(Dispatchers.IO) {
         validateSettings(settings)?.let { return@withContext LlmResult.Error(it) }
 
@@ -75,7 +76,7 @@ class LlmClient {
         var lastError = ""
         for (model in chain) {
             try {
-                val raw = callModel(settings, model, history, userText, memories)
+                val raw = callModel(settings, model, history, userText, memories, screenContext)
                 val action = ActionParser.parse(raw)
                 return@withContext LlmResult.Success(action, raw, model)
             } catch (e: ApiException) {
@@ -106,7 +107,7 @@ class LlmClient {
         var lastError = ""
         for (model in chain) {
             try {
-                val raw = callModel(settings, model, emptyList(), TEST_PROMPT, emptyList())
+                val raw = callModel(settings, model, emptyList(), TEST_PROMPT, emptyList(), "")
                 val action = ActionParser.parse(raw)
                 return@withContext LlmResult.Success(action, raw, model)
             } catch (e: ApiException) {
@@ -174,12 +175,13 @@ class LlmClient {
         model: String,
         history: List<ChatMessage>,
         userText: String,
-        memories: List<String>
+        memories: List<String>,
+        screenContext: String
     ): String {
         return if (isGeminiBase(settings.baseUrl)) {
-            callGemini(settings, model, history, userText, memories)
+            callGemini(settings, model, history, userText, memories, screenContext)
         } else {
-            callOpenAiCompatible(settings, model, history, userText, memories)
+            callOpenAiCompatible(settings, model, history, userText, memories, screenContext)
         }
     }
 
@@ -324,15 +326,16 @@ class LlmClient {
         model: String,
         history: List<ChatMessage>,
         userText: String,
-        memories: List<String>
+        memories: List<String>,
+        screenContext: String
     ): String {
         return try {
-            executeGemini(settings, model, history, userText, memories, minimal = false)
+            executeGemini(settings, model, history, userText, memories, screenContext, minimal = false)
         } catch (e: ApiException) {
             // Some Gemini models reject newer optional fields (thinkingConfig / responseMimeType).
             // Retry once with a minimal, widely-supported body before giving up.
             if (e.code == 400) {
-                executeGemini(settings, model, history, userText, memories, minimal = true)
+                executeGemini(settings, model, history, userText, memories, screenContext, minimal = true)
             } else {
                 throw e
             }
@@ -345,6 +348,7 @@ class LlmClient {
         history: List<ChatMessage>,
         userText: String,
         memories: List<String>,
+        screenContext: String,
         minimal: Boolean
     ): String {
         val base = settings.baseUrl.trimEnd('/')
@@ -353,7 +357,10 @@ class LlmClient {
         val systemInstruction = JsonObject().apply {
             add("parts", JsonArray().apply {
                 add(JsonObject().apply {
-                    addProperty("text", ActionSchema.systemPrompt(settings.language, memories, settings.mood))
+                    addProperty(
+                        "text",
+                        ActionSchema.systemPrompt(settings.language, memories, settings.mood, screenContext)
+                    )
                 })
             })
         }
@@ -426,15 +433,16 @@ class LlmClient {
         model: String,
         history: List<ChatMessage>,
         userText: String,
-        memories: List<String>
+        memories: List<String>,
+        screenContext: String
     ): String {
         return try {
-            executeOpenAi(settings, model, history, userText, memories, minimal = false)
+            executeOpenAi(settings, model, history, userText, memories, screenContext, minimal = false)
         } catch (e: ApiException) {
             // Some OpenAI-compatible providers/models reject response_format or temperature.
             // Retry once with only model + messages (widely supported).
             if (e.code == 400) {
-                executeOpenAi(settings, model, history, userText, memories, minimal = true)
+                executeOpenAi(settings, model, history, userText, memories, screenContext, minimal = true)
             } else {
                 throw e
             }
@@ -447,6 +455,7 @@ class LlmClient {
         history: List<ChatMessage>,
         userText: String,
         memories: List<String>,
+        screenContext: String,
         minimal: Boolean
     ): String {
         val base = settings.baseUrl.trimEnd('/')
@@ -455,7 +464,10 @@ class LlmClient {
         val messages = JsonArray()
         messages.add(JsonObject().apply {
             addProperty("role", "system")
-            addProperty("content", ActionSchema.systemPrompt(settings.language, memories, settings.mood))
+            addProperty(
+                "content",
+                ActionSchema.systemPrompt(settings.language, memories, settings.mood, screenContext)
+            )
         })
         val recent = history.takeLast(16).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
         for (msg in recent) {
