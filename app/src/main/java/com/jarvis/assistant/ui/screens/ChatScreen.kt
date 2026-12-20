@@ -1,9 +1,13 @@
 package com.jarvis.assistant.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,24 +19,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,16 +45,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.MainViewModel
+import com.jarvis.assistant.UiState
 import com.jarvis.assistant.data.ChatRole
+import com.jarvis.assistant.ui.components.AtomLogo
+import com.jarvis.assistant.ui.components.JarvisOrb
 import com.jarvis.assistant.voice.ListenState
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     viewModel: MainViewModel,
@@ -61,9 +70,10 @@ fun ChatScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
+    val hasConversation = state.messages.any { it.role == ChatRole.USER }
 
     LaunchedEffect(state.messages.size) {
-        if (state.messages.isNotEmpty()) {
+        if (hasConversation && state.messages.isNotEmpty()) {
             listState.animateScrollToItem(state.messages.size - 1)
         }
     }
@@ -71,194 +81,326 @@ fun ChatScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(12.dp)
+            .padding(horizontal = 16.dp)
     ) {
-        // Header
+        // ---------- Top bar ----------
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Jarvis",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = statusLabel(state.listenState, state.statusMessage),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = statusColor(state.listenState),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            StatusDot(state = state.listenState)
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Language selector + accessibility status
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val langs = listOf("auto" to "Auto", "ur" to "Urdu", "en" to "English", "hi" to "Hindi", "ar" to "Arabic")
-            langs.forEach { (code, label) ->
-                AssistChip(
-                    onClick = { viewModel.setLanguage(code) },
-                    label = { Text(label, fontSize = 11.sp) },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = if (state.settings.language == code) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        labelColor = if (state.settings.language == code) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    border = null
-                )
-            }
-        }
-
-        if (!state.accessibilityEnabled) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF3A1F1F)),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Accessibility is OFF. Screen actions won't work.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFFFB4B4),
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onOpenSettings) { Text("Fix") }
-                }
-            }
-        }
-
-        // Quick commands
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            AssistChip(onClick = { viewModel.sendQuickCommand("Open Free Fire") }, label = { Text("Open Free Fire", fontSize = 11.sp) })
-            AssistChip(onClick = { viewModel.sendQuickCommand("Open Free Fire MAX") }, label = { Text("Free Fire MAX", fontSize = 11.sp) })
-            AssistChip(onClick = { viewModel.sendQuickCommand("Read my screen") }, label = { Text("Read screen", fontSize = 11.sp) })
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Messages
-        LazyColumn(
-            state = listState,
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(state.messages, key = { it.id }) { msg ->
-                MessageBubble(
-                    text = msg.text,
-                    isUser = msg.role == ChatRole.USER,
-                    actionSummary = msg.actionSummary
-                )
-            }
-            if (state.partialSpeech.isNotBlank()) {
-                item {
-                    MessageBubble(text = "🎤 ${state.partialSpeech}", isUser = true, actionSummary = null, partial = true)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Input row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedTextField(
-                value = state.inputText,
-                onValueChange = { viewModel.onInputChanged(it) },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Type or speak a command...") },
-                maxLines = 4,
-                shape = RoundedCornerShape(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // Mic / Stop listening button
-            val isListening = state.listenState == ListenState.LISTENING
-            FilledIconButton(
-                onClick = {
-                    if (isListening) viewModel.stopListening()
-                    else {
-                        if (!state.micPermissionGranted) onRequestMicPermission()
-                        viewModel.startListening()
-                    }
-                },
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (isListening) Color(0xFFFF5252) else MaterialTheme.colorScheme.primaryContainer
-                ),
-                modifier = Modifier.size(48.dp)
+            IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Filled.Menu, contentDescription = "Menu", tint = Color(0xFFE2E8F0))
+            }
+            Spacer(Modifier.width(4.dp))
+            AtomLogo(logoSize = 28.dp)
+            Spacer(Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "JARVIS",
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp,
+                    letterSpacing = 1.sp
+                )
+                Text(
+                    " AI",
+                    color = Color(0xFFB388FF),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp,
+                    letterSpacing = 1.sp
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            ActivePill(state.listenState)
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x33111830))
+                    .border(
+                        1.2.dp,
+                        Brush.linearGradient(listOf(Color(0xFF22D3EE), Color(0xFFA855F7))),
+                        CircleShape
+                    )
+                    .clickable(onClick = onOpenSettings),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
-                    contentDescription = if (isListening) "Stop listening" else "Start listening",
-                    tint = if (isListening) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
+                    Icons.Filled.Person,
+                    contentDescription = "Profile & Settings",
+                    tint = Color(0xFFB388FF),
+                    modifier = Modifier.size(18.dp)
                 )
             }
+        }
 
-            Spacer(modifier = Modifier.width(6.dp))
-
-            FilledIconButton(
-                onClick = { viewModel.sendCurrentInput() },
-                modifier = Modifier.size(48.dp)
+        if (!hasConversation) {
+            // ---------- Home / hero view ----------
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(Icons.Filled.Send, contentDescription = "Send")
+                JarvisOrb()
+                Text(
+                    "Hi, I'm Jarvis",
+                    color = Color.White,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "How can I help you today?",
+                    color = Color(0xFF93A4BE),
+                    fontSize = 14.sp
+                )
+                Spacer(Modifier.height(14.dp))
+
+                PermissionsCard(state = state, onOpenSettings = onOpenSettings)
+
+                Spacer(Modifier.height(12.dp))
+                LanguageRow(
+                    selected = state.settings.language,
+                    onSelect = { viewModel.setLanguage(it) }
+                )
+                Spacer(Modifier.height(8.dp))
+                QuickCommandsRow(onClick = { viewModel.sendQuickCommand(it) })
+
+                if (!state.accessibilityEnabled) {
+                    Spacer(Modifier.height(8.dp))
+                    AccessibilityWarning(onOpenSettings = onOpenSettings)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        } else {
+            // ---------- Conversation view ----------
+            Text(
+                text = statusLabel(state.listenState, state.statusMessage),
+                color = statusColor(state.listenState),
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(vertical = 2.dp)
+            )
+            if (!state.accessibilityEnabled) {
+                Spacer(Modifier.height(4.dp))
+                AccessibilityWarning(onOpenSettings = onOpenSettings)
+            }
+            Spacer(Modifier.height(4.dp))
+            QuickCommandsRow(onClick = { viewModel.sendQuickCommand(it) })
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 6.dp)
+            ) {
+                items(state.messages, key = { it.id }) { msg ->
+                    if (msg.role != ChatRole.SYSTEM) {
+                        MessageBubble(
+                            text = msg.text,
+                            isUser = msg.role == ChatRole.USER,
+                            actionSummary = msg.actionSummary
+                        )
+                    }
+                }
+                if (state.partialSpeech.isNotBlank()) {
+                    item {
+                        MessageBubble(
+                            text = "🎤 ${state.partialSpeech}",
+                            isUser = true,
+                            actionSummary = null,
+                            partial = true
+                        )
+                    }
+                }
             }
         }
 
         if (state.listenState == ListenState.SPEAKING) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { viewModel.stopSpeaking() }) {
-                    Icon(Icons.Filled.VolumeOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Stop speaking")
+                    Icon(
+                        Icons.Filled.VolumeOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = Color(0xFF93A4BE)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Stop speaking", color = Color(0xFF93A4BE), fontSize = 12.sp)
                 }
             }
         }
+
+        // ---------- Glowing input bar ----------
+        InputBar(
+            value = state.inputText,
+            isListening = state.listenState == ListenState.LISTENING,
+            onValueChange = { viewModel.onInputChanged(it) },
+            onSend = { viewModel.sendCurrentInput() },
+            onMic = {
+                if (state.listenState == ListenState.LISTENING) {
+                    viewModel.stopListening()
+                } else {
+                    if (!state.micPermissionGranted) onRequestMicPermission()
+                    viewModel.startListening()
+                }
+            }
+        )
+        Spacer(Modifier.height(10.dp))
     }
 }
 
 @Composable
-private fun MessageBubble(text: String, isUser: Boolean, actionSummary: String?, partial: Boolean = false) {
-    val bg = when {
-        partial -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-        isUser -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant
+private fun ActivePill(state: ListenState) {
+    val (label, color) = when (state) {
+        ListenState.IDLE -> "Active" to Color(0xFF4ADE80)
+        ListenState.LISTENING -> "Listening" to Color(0xFFF472B6)
+        ListenState.THINKING -> "Thinking" to Color(0xFFFBBF24)
+        ListenState.SPEAKING -> "Speaking" to Color(0xFF67E8F9)
+        ListenState.ERROR -> "Error" to Color(0xFFF87171)
     }
-    val fg = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-    val align = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xFF0C2A26))
+            .border(1.dp, color.copy(alpha = 0.55f), RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
 
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = align) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.88f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(bg)
-                .padding(12.dp)
-        ) {
-            Text(text = text, color = fg, style = MaterialTheme.typography.bodyMedium)
-            if (!actionSummary.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
+@Composable
+private fun PermissionsCard(state: UiState, onOpenSettings: () -> Unit) {
+    val allowed = listOf(
+        Triple("Voice Interaction", if (state.micPermissionGranted) "Enabled" else "Tap to allow", state.micPermissionGranted),
+        Triple("Screen Automation", if (state.accessibilityEnabled) "Enabled" else "Off", state.accessibilityEnabled),
+        Triple("Model Auto-Fallback", if (state.settings.availableModels.size > 1) "Enabled" else "Ready", true),
+        Triple("Dark Mode & Themes", "Enabled", true)
+    )
+    val restricted = listOf(
+        "External Data Sharing" to "Blocked",
+        "Unauthorized Location Tracking" to "Blocked",
+        "Microphone Always-On" to "Disabled",
+        "Automated Financial Payments" to "Blocked"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xCC0E1830))
+            .border(1.dp, Color(0xFF22345C), RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenSettings)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Filled.Settings,
+                contentDescription = null,
+                tint = Color(0xFFA78BFA),
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Settings & Permissions",
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color(0xFF1E2C4D))
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "ALLOWED",
+            color = Color(0xFF94A3B8),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp
+        )
+        Spacer(Modifier.height(6.dp))
+        allowed.forEach { (name, value, ok) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = Color(0xFF34D399),
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(name, color = Color(0xFFDCE6F5), fontSize = 13.sp, modifier = Modifier.weight(1f))
                 Text(
-                    text = "⚡ $actionSummary",
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelSmall
+                    value,
+                    color = if (ok) Color(0xFF34D399) else Color(0xFFFBBF24),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color(0xFF1E2C4D))
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "RESTRICTED",
+            color = Color(0xFF94A3B8),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp
+        )
+        Spacer(Modifier.height(6.dp))
+        restricted.forEachIndexed { i, (name, value) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = null,
+                    tint = Color(0xFFF87171),
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(name, color = Color(0xFFDCE6F5), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Text(
+                    value,
+                    color = if (i == 2) Color(0xFF94A3B8) else Color(0xFFF87171),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
         }
@@ -266,20 +408,237 @@ private fun MessageBubble(text: String, isUser: Boolean, actionSummary: String?,
 }
 
 @Composable
-private fun StatusDot(state: ListenState) {
-    val color = when (state) {
-        ListenState.IDLE -> Color(0xFF4CAF50)
-        ListenState.LISTENING -> Color(0xFFFF5252)
-        ListenState.THINKING -> Color(0xFFFFC107)
-        ListenState.SPEAKING -> Color(0xFF00E5FF)
-        ListenState.ERROR -> Color(0xFFFF6B6B)
+private fun AccessibilityWarning(onOpenSettings: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xCC3A1F1F))
+            .border(1.dp, Color(0x55F87171), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "Accessibility is OFF. Screen actions won't work.",
+            color = Color(0xFFFFB4B4),
+            fontSize = 11.sp,
+            modifier = Modifier.weight(1f)
+        )
+        TextButton(onClick = onOpenSettings) {
+            Text("Fix", color = Color(0xFF67E8F9), fontSize = 12.sp)
+        }
     }
+}
+
+@Composable
+private fun LanguageRow(selected: String, onSelect: (String) -> Unit) {
+    val langs = listOf(
+        "auto" to "Auto",
+        "ur" to "Urdu",
+        "en" to "English",
+        "hi" to "Hindi",
+        "ar" to "Arabic"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        langs.forEach { (code, label) ->
+            SelectablePill(label = label, selected = selected == code, onClick = { onSelect(code) })
+        }
+    }
+}
+
+@Composable
+private fun QuickCommandsRow(onClick: (String) -> Unit) {
+    val commands = listOf(
+        "Open Free Fire" to "Open Free Fire",
+        "Free Fire MAX" to "Open Free Fire MAX",
+        "Read screen" to "Read my screen"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        commands.forEach { (label, command) ->
+            SelectablePill(label = label, selected = false, onClick = { onClick(command) })
+        }
+    }
+}
+
+@Composable
+private fun SelectablePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    fontSize: TextUnit = 11.sp
+) {
     Box(
         modifier = Modifier
-            .size(14.dp)
-            .clip(CircleShape)
-            .background(color)
-    )
+            .clip(RoundedCornerShape(50))
+            .then(
+                if (selected) {
+                    Modifier.background(
+                        Brush.horizontalGradient(listOf(Color(0xFF0EA5E9), Color(0xFF8B5CF6)))
+                    )
+                } else {
+                    Modifier
+                        .background(Color(0xCC111D37))
+                        .border(1.dp, Color(0xFF24345C), RoundedCornerShape(50))
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(
+            label,
+            color = if (selected) Color.White else Color(0xFFB6C4DA),
+            fontSize = fontSize,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+private fun InputBar(
+    value: String,
+    isListening: Boolean,
+    onValueChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onMic: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color(0xCC0C152B))
+            .border(
+                1.5.dp,
+                Brush.horizontalGradient(
+                    listOf(Color(0xFF22D3EE), Color(0xFF8B5CF6), Color(0xFFEC4899))
+                ),
+                RoundedCornerShape(28.dp)
+            )
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp),
+                textStyle = TextStyle(color = Color(0xFFE2E8F0), fontSize = 15.sp),
+                cursorBrush = SolidColor(Color(0xFF22D3EE)),
+                maxLines = 4,
+                decorationBox = { innerTextField ->
+                    Box {
+                        if (value.isEmpty()) {
+                            Text(
+                                "Ask Jarvis anything...",
+                                color = Color(0xFF7C8BA1),
+                                fontSize = 15.sp
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
+            )
+
+            // Mic / Stop listening
+            IconButton(onClick = onMic, modifier = Modifier.size(40.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(if (isListening) Color(0x33FF5252) else Color(0x22111830)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                        contentDescription = if (isListening) "Stop listening" else "Start listening",
+                        tint = if (isListening) Color(0xFFFF5252) else Color(0xFF93A4BE),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(4.dp))
+
+            // Gradient send button
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF22D3EE), Color(0xFF6366F1), Color(0xFFEC4899))
+                        )
+                    )
+                    .clickable(onClick = onSend),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Filled.Send,
+                    contentDescription = "Send",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageBubble(
+    text: String,
+    isUser: Boolean,
+    actionSummary: String?,
+    partial: Boolean = false
+) {
+    val align = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = align) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.88f)
+                .clip(RoundedCornerShape(18.dp))
+                .then(
+                    if (partial) {
+                        Modifier
+                            .background(Color(0x992A1E4D))
+                            .border(1.dp, Color(0x668B5CF6), RoundedCornerShape(18.dp))
+                    } else if (isUser) {
+                        Modifier.background(
+                            Brush.horizontalGradient(listOf(Color(0xFF1D4ED8), Color(0xFF7C3AED)))
+                        )
+                    } else {
+                        Modifier
+                            .background(Color(0xCC101B33))
+                            .border(1.dp, Color(0xFF24345C), RoundedCornerShape(18.dp))
+                    }
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = text,
+                color = if (isUser) Color.White else Color(0xFFE2E8F0),
+                fontSize = 14.sp,
+                lineHeight = 20.sp
+            )
+            if (!actionSummary.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "⚡ $actionSummary",
+                    color = Color(0xFF67E8F9),
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
 }
 
 private fun statusLabel(state: ListenState, message: String): String {
@@ -293,11 +652,10 @@ private fun statusLabel(state: ListenState, message: String): String {
     return "$prefix $message"
 }
 
-@Composable
 private fun statusColor(state: ListenState): Color = when (state) {
-    ListenState.IDLE -> Color(0xFF8BC34A)
-    ListenState.LISTENING -> Color(0xFFFF8A80)
-    ListenState.THINKING -> Color(0xFFFFD54F)
-    ListenState.SPEAKING -> Color(0xFF80DEEA)
-    ListenState.ERROR -> Color(0xFFFF6B6B)
+    ListenState.IDLE -> Color(0xFF4ADE80)
+    ListenState.LISTENING -> Color(0xFFF472B6)
+    ListenState.THINKING -> Color(0xFFFBBF24)
+    ListenState.SPEAKING -> Color(0xFF67E8F9)
+    ListenState.ERROR -> Color(0xFFF87171)
 }

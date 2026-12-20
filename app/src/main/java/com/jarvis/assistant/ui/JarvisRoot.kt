@@ -1,21 +1,16 @@
 package com.jarvis.assistant.ui
 
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.jarvis.assistant.MainViewModel
+import com.jarvis.assistant.ui.components.SpaceBackground
 import com.jarvis.assistant.ui.screens.ChatScreen
 import com.jarvis.assistant.ui.screens.SettingsScreen
 
@@ -24,36 +19,31 @@ fun JarvisRoot(
     viewModel: MainViewModel,
     onRequestMicPermission: () -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Chat" to Icons.Filled.Chat, "Settings" to Icons.Filled.Settings)
+    var showSettings by remember { mutableStateOf(false) }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                tabs.forEachIndexed { index, (label, icon) ->
-                    NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = {
-                            selectedTab = index
-                            if (index == 0) viewModel.refreshAccessibilityStatus()
-                        },
-                        icon = { Icon(icon, contentDescription = label) },
-                        label = { Text(label) }
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
-        when (selectedTab) {
-            0 -> ChatScreen(
+    BackHandler(enabled = showSettings) {
+        showSettings = false
+        viewModel.refreshAccessibilityStatus()
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        SpaceBackground(modifier = Modifier.matchParentSize())
+        if (!showSettings) {
+            ChatScreen(
                 viewModel = viewModel,
                 onRequestMicPermission = onRequestMicPermission,
-                onOpenSettings = { selectedTab = 1 },
-                modifier = Modifier.padding(innerPadding)
+                onOpenSettings = {
+                    showSettings = true
+                    viewModel.refreshAccessibilityStatus()
+                }
             )
-            1 -> SettingsScreen(
+        } else {
+            SettingsScreen(
                 viewModel = viewModel,
-                modifier = Modifier.padding(innerPadding)
+                onBack = {
+                    showSettings = false
+                    viewModel.refreshAccessibilityStatus()
+                }
             )
         }
     }
