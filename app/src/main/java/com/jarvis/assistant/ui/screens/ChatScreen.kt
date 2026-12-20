@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,7 +69,8 @@ fun ChatScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
-    val hasConversation = state.messages.any { it.role == ChatRole.USER }
+    val visibleMessages = remember(state.messages) { state.messages.filter { !it.hidden } }
+    val hasConversation = visibleMessages.any { it.role == ChatRole.USER }
 
     val onMicClick: () -> Unit = {
         if (state.micActive) {
@@ -79,9 +81,9 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(state.messages.size) {
-        if (hasConversation && state.messages.isNotEmpty()) {
-            listState.animateScrollToItem(state.messages.size - 1)
+    LaunchedEffect(visibleMessages.size) {
+        if (hasConversation && visibleMessages.isNotEmpty()) {
+            listState.animateScrollToItem(visibleMessages.size - 1)
         }
     }
 
@@ -222,22 +224,12 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 6.dp)
             ) {
-                items(state.messages, key = { it.id }) { msg ->
+                items(visibleMessages, key = { it.id }) { msg ->
                     if (msg.role != ChatRole.SYSTEM) {
                         MessageBubble(
                             text = msg.text,
                             isUser = msg.role == ChatRole.USER,
                             actionSummary = msg.actionSummary
-                        )
-                    }
-                }
-                if (state.partialSpeech.isNotBlank()) {
-                    item {
-                        MessageBubble(
-                            text = "🎤 ${state.partialSpeech}",
-                            isUser = true,
-                            actionSummary = null,
-                            partial = true
                         )
                     }
                 }
@@ -325,8 +317,12 @@ private fun AccessibilityWarning(onOpenSettings: () -> Unit) {
 @Composable
 private fun QuickCommandsRow(onClick: (String) -> Unit) {
     val commands = listOf(
-        "Open Free Fire" to "Open Free Fire",
-        "Free Fire MAX" to "Open Free Fire MAX",
+        "Volume kam" to "Volume kam karo",
+        "Screenshot" to "Screenshot lo",
+        "Flashlight" to "Flashlight on karo",
+        "Alarm" to "Alarm lagao 7 baje",
+        "Next song" to "Next song chalao",
+        "Free Fire" to "Open Free Fire",
         "Read screen" to "Read my screen"
     )
     Row(

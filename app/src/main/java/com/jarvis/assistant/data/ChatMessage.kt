@@ -9,5 +9,8 @@ data class ChatMessage(
     val role: ChatRole,
     val text: String,
     val timestamp: Long = System.currentTimeMillis(),
-    val actionSummary: String? = null
+    val actionSummary: String? = null,
+    // Voice conversations stay text-free in the UI (like Gemini voice mode).
+    // Hidden messages are still kept in history so Jarvis remembers context.
+    val hidden: Boolean = false
 )

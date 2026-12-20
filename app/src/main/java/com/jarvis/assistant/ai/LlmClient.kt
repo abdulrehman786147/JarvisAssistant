@@ -59,7 +59,7 @@ class LlmClient {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
@@ -367,7 +367,7 @@ class LlmClient {
 
         val contents = JsonArray()
         // include recent history for context (last 16 messages)
-        val recent = history.takeLast(16).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
+        val recent = history.takeLast(10).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
         for (msg in recent) {
             contents.add(JsonObject().apply {
                 addProperty("role", if (msg.role == ChatRole.USER) "user" else "model")
@@ -386,9 +386,9 @@ class LlmClient {
 
         val lowerModel = model.lowercase()
         val generationConfig = JsonObject().apply {
-            addProperty("temperature", 0.4)
-            addProperty("topP", 0.95)
-            addProperty("maxOutputTokens", 512)
+            addProperty("temperature", 0.35)
+            addProperty("topP", 0.9)
+            addProperty("maxOutputTokens", 256)
             if (!minimal) {
                 addProperty("responseMimeType", "application/json")
                 // Disable slow "thinking" on Gemini 2.5/3 Flash models for fast replies
@@ -469,7 +469,7 @@ class LlmClient {
                 ActionSchema.systemPrompt(settings.language, memories, settings.mood, screenContext)
             )
         })
-        val recent = history.takeLast(16).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
+        val recent = history.takeLast(10).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
         for (msg in recent) {
             messages.add(JsonObject().apply {
                 addProperty("role", if (msg.role == ChatRole.USER) "user" else "assistant")
@@ -484,9 +484,9 @@ class LlmClient {
         val body = JsonObject().apply {
             addProperty("model", model)
             add("messages", messages)
+            addProperty("max_tokens", 256)
             if (!minimal) {
-                addProperty("temperature", 0.4)
-                addProperty("max_tokens", 512)
+                addProperty("temperature", 0.35)
                 // Ask for JSON mode when supported; ignored by servers that don't support it.
                 add("response_format", JsonObject().apply { addProperty("type", "json_object") })
             }

@@ -23,7 +23,7 @@ object Voices {
             emoji = "🌸",
             description = "Pyari, caring aur sweet female voice — default Jarvis tone.",
             pitch = 1.12f,
-            rate = 1.02f,
+            rate = 1.10f,
             preferNetwork = true
         ),
         JarvisVoice(
@@ -32,7 +32,7 @@ object Voices {
             emoji = "🌙",
             description = "Naram, dheemi aur soothing voice — raat aur relax ke liye.",
             pitch = 1.03f,
-            rate = 0.93f,
+            rate = 0.98f,
             preferNetwork = false
         ),
         JarvisVoice(
@@ -41,7 +41,7 @@ object Voices {
             emoji = "✨",
             description = "Chulbuli, energetic aur clear voice — thodi lively aur fast.",
             pitch = 1.21f,
-            rate = 1.12f,
+            rate = 1.16f,
             preferNetwork = true
         )
     )

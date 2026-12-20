@@ -1,5 +1,6 @@
 package com.jarvis.assistant.accessibility
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
@@ -7,13 +8,19 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.AlarmClock
+import android.provider.ContactsContract
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.jarvis.assistant.data.PlayStoreCatalog
@@ -40,6 +47,13 @@ class JarvisAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var watchActive = false
     private var installAttemptsLeft = 0
+    private var torchOn = false
+    private val audioManager: AudioManager? by lazy {
+        getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    private val cameraManager: CameraManager? by lazy {
+        getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+    }
 
     private val screenWatchRunnable = object : Runnable {
         override fun run() {
@@ -263,12 +277,15 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     fun performAction(name: String, target: String?): ActionResult {
-        return when (name.lowercase()) {
+        return when (name.lowercase(Locale.ROOT)) {
             "open_app" -> openApp(target)
             "install_app", "play_store_install", "install_from_play_store" -> installApp(target)
             "open_play_store" -> if (target.isNullOrBlank()) openPlayStoreHome() else installApp(target)
-            "click_text" -> clickByText(target)
-            "scroll" -> scroll(target)
+            "uninstall_app" -> uninstallApp(target)
+            "app_info" -> openAppInfo(target)
+            "click_text", "tap" -> clickByText(target)
+            "long_press", "long_click" -> longPressByText(target)
+            "scroll", "swipe" -> if (name.equals("swipe", true)) swipe(target) else scroll(target)
             "scroll_down" -> scroll("down")
             "scroll_up" -> scroll("up")
             "type_text" -> typeText(target)
@@ -284,7 +301,20 @@ class JarvisAccessibilityService : AccessibilityService() {
                 doGlobal(GLOBAL_ACTION_TAKE_SCREENSHOT, "Screenshot")
             } else ActionResult(false, "Screenshot action requires Android 11+.")
             "power_menu" -> doGlobal(GLOBAL_ACTION_POWER_DIALOG, "Power menu")
-            "open_settings" -> openSystemSettings()
+            "volume" -> controlVolume(target)
+            "media_control", "media" -> controlMedia(target)
+            "flashlight", "torch" -> controlFlashlight(target)
+            "brightness" -> controlBrightness(target)
+            "open_settings" -> openSystemSettings(target)
+            "open_panel" -> openPanel(target)
+            "dial", "call" -> dialNumber(target)
+            "compose_sms", "send_sms" -> composeSms(target)
+            "whatsapp", "send_whatsapp" -> openWhatsApp(target)
+            "email", "send_email" -> composeEmail(target)
+            "navigate", "maps", "navigation" -> navigateTo(target)
+            "set_alarm", "alarm" -> setAlarm(target)
+            "set_timer", "timer" -> setTimer(target)
+            "share_text", "share" -> shareText(target)
             "read_screen" -> readScreen()
             "speak_only" -> ActionResult(true, "No device action needed.")
             else -> ActionResult(false, "Unknown action: $name")
@@ -379,16 +409,447 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun openSystemSettings(): ActionResult {
-        return try {
-            val intent = Intent(Settings.ACTION_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-            ActionResult(true, "Opened Settings")
-        } catch (e: Exception) {
-            ActionResult(false, "Could not open Settings: ${e.message}")
+    private fun openSystemSettings(target: String?): ActionResult {
+        val raw = target?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val action = when {
+            raw.contains("wifi") || raw.contains("wi-fi") || raw.contains("internet") -> Settings.ACTION_WIFI_SETTINGS
+            raw.contains("bluetooth") -> Settings.ACTION_BLUETOOTH_SETTINGS
+            raw.contains("data") || raw.contains("mobile network") || raw.contains("sim") -> Settings.ACTION_DATA_ROAMING_SETTINGS
+            raw.contains("airplane") || raw.contains("flight") -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            raw.contains("hotspot") || raw.contains("tether") || raw.contains("wireless") -> Settings.ACTION_WIRELESS_SETTINGS
+            raw.contains("location") || raw.contains("gps") -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            raw.contains("battery") -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            raw.contains("sound") || raw.contains("ringtone") || raw.contains("volume") -> Settings.ACTION_SOUND_SETTINGS
+            raw.contains("display") || raw.contains("brightness") || raw.contains("screen") -> Settings.ACTION_DISPLAY_SETTINGS
+            raw.contains("accessibility") -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            raw.contains("notification") -> Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+            raw.contains("security") -> Settings.ACTION_SECURITY_SETTINGS
+            raw.contains("privacy") ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Settings.ACTION_PRIVACY_SETTINGS
+                else Settings.ACTION_SECURITY_SETTINGS
+            raw.contains("location") -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            raw.contains("app") -> Settings.ACTION_APPLICATION_SETTINGS
+            raw.contains("nfc") -> Settings.ACTION_NFC_SETTINGS
+            raw.contains("vpn") -> Settings.ACTION_VPN_SETTINGS
+            raw.contains("cast") || raw.contains("screen cast") -> Settings.ACTION_CAST_SETTINGS
+            raw.contains("storage") -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            raw.contains("language") || raw.contains("locale") -> Settings.ACTION_LOCALE_SETTINGS
+            raw.contains("keyboard") || raw.contains("input") -> Settings.ACTION_INPUT_METHOD_SETTINGS
+            raw.contains("date") || raw.contains("time") -> Settings.ACTION_DATE_SETTINGS
+            raw.contains("developer") -> Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+            raw.contains("about") || raw.contains("device info") -> Settings.ACTION_DEVICE_INFO_SETTINGS
+            else -> Settings.ACTION_SETTINGS
         }
+        return openIntent(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "Settings")
+    }
+
+    private fun openPanel(target: String?): ActionResult {
+        val raw = target?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val intent = when {
+            raw.contains("wifi") || raw.contains("wi-fi") || raw.contains("internet") -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                else Intent(Settings.ACTION_WIFI_SETTINGS)
+            }
+            raw.contains("volume") || raw.contains("sound") -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Intent(Settings.Panel.ACTION_VOLUME)
+                else Intent(Settings.ACTION_SOUND_SETTINGS)
+            }
+            raw.contains("nfc") -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Intent(Settings.Panel.ACTION_NFC)
+                else Intent(Settings.ACTION_NFC_SETTINGS)
+            }
+            raw.contains("bluetooth") -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            raw.contains("data") -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                else Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+            }
+            else -> return openSystemSettings(target)
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return openIntent(intent, "Panel")
+    }
+
+    private fun openIntent(intent: Intent, label: String): ActionResult {
+        return try {
+            startActivity(intent)
+            ActionResult(true, "Opened $label")
+        } catch (e: Exception) {
+            ActionResult(false, "Could not open $label: ${e.message}")
+        }
+    }
+
+    private fun startView(uri: String, fallbackPackage: String? = null): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (!fallbackPackage.isNullOrBlank()) setPackage(fallbackPackage)
+            }
+            try {
+                startActivity(intent)
+                true
+            } catch (_: Exception) {
+                if (!fallbackPackage.isNullOrBlank()) {
+                    val generic = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(generic)
+                    true
+                } else false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun controlVolume(target: String?): ActionResult {
+        val am = audioManager ?: return ActionResult(false, "Audio service unavailable.")
+        val raw = target?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val stream = when {
+            raw.contains("ring") || raw.contains("call") -> AudioManager.STREAM_RING
+            raw.contains("alarm") -> AudioManager.STREAM_ALARM
+            raw.contains("notification") -> AudioManager.STREAM_NOTIFICATION
+            else -> AudioManager.STREAM_MUSIC
+        }
+        val max = am.getStreamMaxVolume(stream).coerceAtLeast(1)
+        val current = am.getStreamVolume(stream)
+        val step = (max / 8).coerceAtLeast(1)
+        val pct = Regex("(\\d{1,3})").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+        val next = when {
+            raw.contains("mute") || raw.contains("silent") -> 0
+            raw.contains("unmute") -> (max / 2).coerceAtLeast(1)
+            raw.contains("up") || raw.contains("increase") || raw.contains("barha") ||
+                raw.contains("barhao") || raw.contains("zyada") || raw.contains("tez") ||
+                raw.contains("high") -> (current + step).coerceAtMost(max)
+            raw.contains("down") || raw.contains("decrease") || raw.contains("kam") ||
+                raw.contains("dheema") || raw.contains("low") -> (current - step).coerceAtLeast(0)
+            pct != null -> (max * pct.coerceIn(0, 100) / 100).coerceIn(0, max)
+            else -> current
+        }
+        return try {
+            am.setStreamVolume(stream, next, AudioManager.FLAG_SHOW_UI)
+            val percent = next * 100 / max
+            ActionResult(true, "Volume $percent%")
+        } catch (e: Exception) {
+            ActionResult(false, "Could not change volume: ${e.message}")
+        }
+    }
+
+    private fun controlMedia(target: String?): ActionResult {
+        val am = audioManager ?: return ActionResult(false, "Audio service unavailable.")
+        val raw = target?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val keyCode = when {
+            raw.contains("next") || raw.contains("agla") || raw.contains("skip") -> KeyEvent.KEYCODE_MEDIA_NEXT
+            raw.contains("previous") || raw.contains("prev") || raw.contains("pichla") -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            raw.contains("pause") || raw.contains("stop") -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            raw.contains("play") || raw.contains("chalao") || raw.contains("bajao") -> KeyEvent.KEYCODE_MEDIA_PLAY
+            else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        }
+        return try {
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            ActionResult(true, "Media control: $raw")
+        } catch (e: Exception) {
+            ActionResult(false, "Could not control media: ${e.message}")
+        }
+    }
+
+    private fun controlFlashlight(target: String?): ActionResult {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            return ActionResult(false, "Camera permission needed for flashlight. Connected Integrations me 'Allow Camera' dabayein.")
+        }
+        val cm = cameraManager ?: return ActionResult(false, "Flashlight not available on this device.")
+        val raw = target?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val want = when {
+            raw.contains("off") || raw.contains("band") -> false
+            raw.contains("on") || raw.contains("chalu") || raw.contains("jalo") -> true
+            else -> !torchOn
+        }
+        return try {
+            val id = cm.cameraIdList.firstOrNull { cameraId ->
+                try {
+                    cm.getCameraCharacteristics(cameraId)
+                        .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                } catch (_: Exception) {
+                    false
+                }
+            } ?: return ActionResult(false, "This device has no flashlight.")
+            cm.setTorchMode(id, want)
+            torchOn = want
+            ActionResult(true, if (want) "Flashlight on" else "Flashlight off")
+        } catch (e: Exception) {
+            ActionResult(false, "Could not toggle flashlight: ${e.message}")
+        }
+    }
+
+    private fun controlBrightness(target: String?): ActionResult {
+        if (!Settings.System.canWrite(applicationContext)) {
+            return ActionResult(
+                false,
+                "Brightness permission is not allowed. Connected Integrations me 'Allow Brightness Control' dabayein."
+            )
+        }
+        val raw = target?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val resolver = contentResolver
+        val current = try {
+            Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+        } catch (_: Exception) {
+            128
+        }
+        val pct = Regex("(\\d{1,3})").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+        return try {
+            if (raw.contains("auto")) {
+                Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC)
+                return ActionResult(true, "Brightness set to automatic")
+            }
+            if (raw.contains("auto") || raw.contains("automatic")) {
+                Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC)
+                return ActionResult(true, "Brightness set to automatic")
+            }
+            val next = when {
+                raw.contains("up") || raw.contains("increase") || raw.contains("barha") ||
+                    raw.contains("barhao") || raw.contains("zyada") -> current + 45
+                raw.contains("down") || raw.contains("decrease") || raw.contains("kam") ||
+                    raw.contains("dheema") || raw.contains("low") -> current - 45
+                pct != null -> pct.coerceIn(0, 100) * 255 / 100
+                else -> current
+            }.coerceIn(12, 255)
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, next)
+            ActionResult(true, "Brightness ${next * 100 / 255}%")
+        } catch (e: Exception) {
+            ActionResult(false, "Could not change brightness: ${e.message}")
+        }
+    }
+
+    private fun findNumberOrContact(raw: String): String? {
+        val direct = raw.filter { it.isDigit() || it == '+' }
+        if (direct.length >= 3) return direct
+        val name = raw.trim()
+        if (name.isBlank()) return null
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return null
+        }
+        return try {
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                projection,
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                var best: String? = null
+                var bestScore = 0
+                while (cursor.moveToNext()) {
+                    val display = cursor.getString(nameIdx)?.trim().orEmpty()
+                    val number = cursor.getString(numIdx)?.trim().orEmpty()
+                    if (display.isBlank() || number.isBlank()) continue
+                    val l = display.lowercase(Locale.ROOT)
+                    val q = name.lowercase(Locale.ROOT)
+                    val score = when {
+                        l == q -> 100
+                        l.startsWith(q) -> 80
+                        l.contains(q) -> 60
+                        q.contains(l) && l.length >= 3 -> 50
+                        else -> 0
+                    }
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = number
+                    }
+                }
+                best
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun dialNumber(target: String?): ActionResult {
+        val raw = target?.trim().orEmpty()
+        val number = if (raw.isBlank()) null else findNumberOrContact(raw)
+        val uri = if (number.isNullOrBlank()) Uri.parse("tel:") else Uri.parse("tel:${Uri.encode(number)}")
+        return try {
+            startActivity(Intent(Intent.ACTION_DIAL, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            ActionResult(true, if (number != null) "Dialer opened for $number" else "Dialer opened")
+        } catch (e: Exception) {
+            ActionResult(false, "Could not open dialer: ${e.message}")
+        }
+    }
+
+    private fun composeSms(target: String?): ActionResult {
+        val raw = target?.trim().orEmpty()
+        val parts = raw.split("|", limit = 2)
+        val rawNumber = parts.getOrNull(0)?.trim().orEmpty()
+        val body = parts.getOrNull(1)?.trim().orEmpty()
+        val number = if (rawNumber.isBlank()) null else findNumberOrContact(rawNumber)
+        val uri = Uri.parse("smsto:${Uri.encode(number.orEmpty())}")
+        val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (body.isNotBlank()) putExtra("sms_body", body)
+        }
+        return openIntent(intent, "Messaging")
+    }
+
+    private fun openWhatsApp(target: String?): ActionResult {
+        val raw = target?.trim().orEmpty()
+        if (raw.isBlank()) {
+            return if (startView("https://wa.me/", "com.whatsapp")) ActionResult(true, "Opened WhatsApp")
+            else ActionResult(false, "WhatsApp is not installed.")
+        }
+        val parts = raw.split(Regex("\\s+"), limit = 2)
+        val first = parts.getOrNull(0).orEmpty()
+        val rest = parts.getOrNull(1).orEmpty()
+        val number = if (first.any { it.isDigit() } || first.startsWith("+")) {
+            first.filter { it.isDigit() }
+        } else {
+            findNumberOrContact(first)?.filter { it.isDigit() }.orEmpty()
+        }
+        val message = if (number.isNotBlank()) rest else raw
+        val digits = number.filter { it.isDigit() }
+        val url = if (digits.isNotBlank()) {
+            "https://wa.me/$digits?text=${Uri.encode(message)}"
+        } else {
+            "https://wa.me/?text=${Uri.encode(message)}"
+        }
+        return if (startView(url, "com.whatsapp")) ActionResult(true, "Opened WhatsApp")
+        else ActionResult(false, "WhatsApp is not installed.")
+    }
+
+    private fun composeEmail(target: String?): ActionResult {
+        val raw = target?.trim().orEmpty()
+        val parts = raw.split("|", limit = 3)
+        val address = parts.getOrNull(0)?.trim().orEmpty()
+        val subject = parts.getOrNull(1)?.trim().orEmpty()
+        val body = parts.getOrNull(2)?.trim().orEmpty()
+        val uri = Uri.parse("mailto:${Uri.encode(address)}")
+        val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+            if (body.isNotBlank()) putExtra(Intent.EXTRA_TEXT, body)
+        }
+        return openIntent(intent, "Email")
+    }
+
+    private fun navigateTo(target: String?): ActionResult {
+        val place = target?.trim().orEmpty()
+        if (place.isBlank()) return ActionResult(false, "No destination provided.")
+        val uri = "geo:0,0?q=${Uri.encode(place)}"
+        return if (startView(uri, "com.google.android.apps.maps")) {
+            ActionResult(true, "Navigating to $place")
+        } else {
+            ActionResult(false, "Could not open Maps for \"$place\".")
+        }
+    }
+
+    private fun setAlarm(target: String?): ActionResult {
+        val raw = target?.trim().orEmpty()
+        if (raw.isBlank()) return ActionResult(false, "No alarm time provided.")
+        val timePart = raw.substringBefore("|").trim()
+        val label = raw.substringAfter("|", "").trim()
+        val match = Regex("(?i)(\\d{1,2})(?:[:.](\\d{2}))?\\s*(am|pm|baje|bajay)?").find(timePart)
+            ?: return ActionResult(false, "Could not understand alarm time \"$raw\".")
+        var hour = match.groupValues[1].toIntOrNull() ?: return ActionResult(false, "Invalid alarm hour.")
+        val minute = match.groupValues[2].toIntOrNull() ?: 0
+        val suffix = match.groupValues[3].lowercase(Locale.ROOT)
+        if (suffix == "pm" && hour < 12) hour += 12
+        if (suffix == "am" && hour == 12) hour = 0
+        if (hour !in 0..23 || minute !in 0..59) {
+            return ActionResult(false, "Invalid alarm time \"$raw\".")
+        }
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(AlarmClock.EXTRA_HOUR, hour)
+            putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Jarvis Alarm" })
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        }
+        return openIntent(intent, "Alarm")
+    }
+
+    private fun setTimer(target: String?): ActionResult {
+        val raw = target?.trim().orEmpty()
+        if (raw.isBlank()) return ActionResult(false, "No timer duration provided.")
+        val durationPart = raw.substringBefore("|").trim()
+        val label = raw.substringAfter("|", "").trim()
+        var seconds = 0
+        Regex("(?i)(\\d+)\\s*(hour|hr|ghanta|ghante)").find(durationPart)?.let {
+            seconds += (it.groupValues[1].toIntOrNull() ?: 0) * 3600
+        }
+        Regex("(?i)(\\d+)\\s*(minute|min|mint)").find(durationPart)?.let {
+            seconds += (it.groupValues[1].toIntOrNull() ?: 0) * 60
+        }
+        Regex("(?i)(\\d+)\\s*(second|sec|seconds)").find(durationPart)?.let {
+            seconds += it.groupValues[1].toIntOrNull() ?: 0
+        }
+        if (seconds <= 0) {
+            val plain = durationPart.toIntOrNull()
+            if (plain != null) seconds = plain * 60
+        }
+        if (seconds <= 0) return ActionResult(false, "Could not understand timer duration \"$raw\".")
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Jarvis Timer" })
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        }
+        return openIntent(intent, "Timer")
+    }
+
+    private fun shareText(target: String?): ActionResult {
+        val text = target?.trim().orEmpty()
+        if (text.isBlank()) return ActionResult(false, "No text provided to share.")
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(send, "Share with").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+        return ActionResult(true, "Share menu opened")
+    }
+
+    private fun resolvePackageForTarget(target: String?): String? {
+        val raw = target?.trim().orEmpty()
+        if (raw.isBlank()) return null
+        val pm = applicationContext.packageManager
+        if (pm.getLaunchIntentForPackage(raw) != null) return raw
+        PlayStoreCatalog.packageFor(raw)?.let { pkg ->
+            if (pm.getLaunchIntentForPackage(pkg) != null) return pkg
+        }
+        return findInstalledPackageByLabel(pm, raw)
+    }
+
+    private fun openAppInfo(target: String?): ActionResult {
+        val pkg = resolvePackageForTarget(target)
+            ?: return ActionResult(false, "App not found: ${target.orEmpty()}")
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:$pkg")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return openIntent(intent, "App info")
+    }
+
+    private fun uninstallApp(target: String?): ActionResult {
+        val pkg = resolvePackageForTarget(target)
+            ?: return ActionResult(false, "App not found: ${target.orEmpty()}")
+        if (pkg == applicationContext.packageName) {
+            return ActionResult(false, "Jarvis apni khud ki app uninstall nahi kar sakti.")
+        }
+        val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return openIntent(intent, "Uninstall screen")
     }
 
     private fun clickByText(target: String?): ActionResult {
@@ -427,6 +888,105 @@ class JarvisAccessibilityService : AccessibilityService() {
         recycleNodes(all)
         return if (ok) ActionResult(true, "Clicked \"$text\"")
         else ActionResult(false, "Could not find visible text \"$text\" on screen.")
+    }
+
+    private fun longPressByText(target: String?): ActionResult {
+        val text = target?.trim().orEmpty()
+        if (text.isBlank()) return ActionResult(false, "No text target provided to long-press.")
+        val coord = parseCoordinates(text)
+        if (coord != null) return longPressAt(coord.first, coord.second)
+        val root = rootInActiveWindow
+            ?: return ActionResult(false, "No active window. Is Accessibility enabled?")
+        val all = mutableListOf<AccessibilityNodeInfo>()
+        collectAll(root, all)
+        val match = all.firstOrNull { node ->
+            val t = node.text?.toString().orEmpty()
+            val d = node.contentDescription?.toString().orEmpty()
+            t.equals(text, ignoreCase = true) || d.equals(text, ignoreCase = true) ||
+                t.contains(text, ignoreCase = true) || d.contains(text, ignoreCase = true)
+        }
+        var ok = false
+        if (match != null) {
+            if (match.isLongClickable && match.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
+                ok = true
+            } else {
+                var parent = match.parent
+                var depth = 0
+                while (parent != null && depth < 5 && !ok) {
+                    if (parent.isLongClickable &&
+                        parent.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
+                    ) ok = true
+                    val next = parent.parent
+                    depth++
+                    parent = next
+                }
+                if (!ok) {
+                    val rect = Rect()
+                    match.getBoundsInScreen(rect)
+                    if (!rect.isEmpty) {
+                        ok = longPressAt(rect.centerX().toFloat(), rect.centerY().toFloat()).success
+                    }
+                }
+            }
+        }
+        recycleNodes(all)
+        return if (ok) ActionResult(true, "Long-pressed \"$text\"")
+        else ActionResult(false, "Could not find \"$text\" to long-press.")
+    }
+
+    private fun longPressAt(x: Float, y: Float): ActionResult {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 650))
+            .build()
+        return dispatchSimpleGesture(gesture, "Long-pressed at ${x.toInt()},${y.toInt()}")
+    }
+
+    private fun swipe(target: String?): ActionResult {
+        val raw = target?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        val coords = raw.split(",").map { it.trim().toFloatOrNull() }
+        val (x1, y1, x2, y2) = if (coords.size == 4 && coords.all { it != null }) {
+            listOf(coords[0]!!, coords[1]!!, coords[2]!!, coords[3]!!)
+        } else {
+            when {
+                raw.contains("left") -> listOf(w * 0.8f, h * 0.5f, w * 0.2f, h * 0.5f)
+                raw.contains("right") -> listOf(w * 0.2f, h * 0.5f, w * 0.8f, h * 0.5f)
+                raw.contains("up") || raw.contains("oopar") -> listOf(w * 0.5f, h * 0.72f, w * 0.5f, h * 0.28f)
+                else -> listOf(w * 0.5f, h * 0.28f, w * 0.5f, h * 0.72f)
+            }
+        }
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 260))
+            .build()
+        return dispatchSimpleGesture(gesture, "Swiped")
+    }
+
+    private fun dispatchSimpleGesture(gesture: GestureDescription, okMessage: String): ActionResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return ActionResult(false, "Gestures require Android 7.0+.")
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var success = false
+        val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                success = true
+                latch.countDown()
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                success = false
+                latch.countDown()
+            }
+        }, null)
+        if (!dispatched) return ActionResult(false, "Could not dispatch gesture.")
+        try { latch.await(900, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
+        return if (success) ActionResult(true, okMessage) else ActionResult(false, "Gesture was cancelled.")
     }
 
     private fun performClickNode(node: AccessibilityNodeInfo): Boolean {
@@ -662,6 +1222,25 @@ class JarvisAccessibilityService : AccessibilityService() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
+        }
+
+        /** Opens the Android "Modify system settings" grant screen (needed for brightness control). */
+        fun openWriteSettings(context: android.content.Context) {
+            try {
+                val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+                    data = android.net.Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    context.startActivity(
+                        Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                } catch (_: Exception) {}
+            }
         }
     }
 }

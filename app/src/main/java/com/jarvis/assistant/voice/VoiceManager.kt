@@ -11,6 +11,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Log
 import com.jarvis.assistant.data.Languages
 import com.jarvis.assistant.data.Voices
@@ -50,6 +51,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     @Volatile private var ignoreTtsDoneUntil = 0L
 
     private val savedVolumes = HashMap<Int, Int>()
+    private val voiceCache = HashMap<String, Voice>()
     private var restoreSoundsRunnable: Runnable? = null
 
     var onStateChanged: ((ListenState) -> Unit)? = null
@@ -206,7 +208,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             }
         }
         ttsFinishRunnable = runnable
-        mainHandler.postDelayed(runnable, 120)
+        mainHandler.postDelayed(runnable, 25)
     }
 
     /**
@@ -222,13 +224,19 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     ) {
         try {
             engine.setPitch(pitch.coerceIn(0.6f, 1.8f))
-            engine.setSpeechRate(rate.coerceIn(0.5f, 2.0f))
+            // Slight speed-up so Jarvis sounds prompt and lively on every preset.
+            engine.setSpeechRate((rate + 0.08f).coerceIn(0.6f, 2.0f))
+            val preset = Voices.byKey(presetKey)
+            val cacheKey = "${locale.language}-${locale.country}|${preset.key}"
+            voiceCache[cacheKey]?.let { cached ->
+                engine.setVoice(cached)
+                return
+            }
             val voices = engine.voices ?: return
             val matching = voices.filter {
                 it.locale.language.equals(locale.language, ignoreCase = true)
             }
             if (matching.isEmpty()) return
-            val preset = Voices.byKey(presetKey)
             val best = matching.maxByOrNull { voice ->
                 val name = voice.name.lowercase()
                 val features = try {
@@ -260,6 +268,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 score
             }
             if (best != null) {
+                voiceCache[cacheKey] = best
                 engine.setVoice(best)
             }
         } catch (_: Exception) {
@@ -287,7 +296,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         cancelSpeechResume()
         ttsFinishRunnable?.let { mainHandler.removeCallbacks(it) }
         ttsFinishRunnable = null
-        ignoreTtsDoneUntil = System.currentTimeMillis() + 600
+        ignoreTtsDoneUntil = System.currentTimeMillis() + 300
         stopTtsOnly()
         beginRecognition(languageTag)
     }
@@ -313,7 +322,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             }
         }
         speechResumeRunnable = runnable
-        mainHandler.postDelayed(runnable, 220)
+        mainHandler.postDelayed(runnable, 60)
     }
 
     private fun beginRecognition(languageTag: String?) {
@@ -361,13 +370,13 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                         // Silence/no-match/network/busy errors are normal in continuous
                         // mode: quietly restart without any beep or "thinking" sound.
                         val delayMs = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH -> 250L
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 300L
+                            SpeechRecognizer.ERROR_NO_MATCH -> 120L
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 140L
                             SpeechRecognizer.ERROR_NETWORK,
                             SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
-                            SpeechRecognizer.ERROR_SERVER -> 900L
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 800L
-                            else -> 500L
+                            SpeechRecognizer.ERROR_SERVER -> 600L
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 500L
+                            else -> 280L
                         }
                         scheduleRestart(delayMs, gen)
                     }
@@ -384,7 +393,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                         onFinalResult?.invoke(text)
                     }
                     if (continuousListening && gen == recognizerGeneration) {
-                        scheduleRestart(350L, gen)
+                        scheduleRestart(120L, gen)
                     }
                 }
             }
@@ -411,16 +420,17 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, tag)
             }
             putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
-            // Natural pause tolerance so continuous mode stops less often.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 800L)
+            // Quick end-of-speech detection so Jarvis answers fast while still
+            // allowing a small natural pause between words.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
         }
 
         try {
             sr.startListening(intent)
         } catch (e: Exception) {
-            scheduleRestart(800L, gen)
+            scheduleRestart(400L, gen)
         }
     }
 

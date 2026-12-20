@@ -1,6 +1,11 @@
 package com.jarvis.assistant.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.jarvis.assistant.MainViewModel
 import com.jarvis.assistant.accessibility.JarvisAccessibilityService
 import com.jarvis.assistant.data.ChatRole
@@ -749,6 +755,25 @@ fun IntegrationsScreen(
     val settings = uiState.settings
     val context = LocalContext.current
 
+    var cameraGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var contactsGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> cameraGranted = granted }
+    val contactsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> contactsGranted = granted }
+
     JarvisSubScreen(title = "Integrations", onBack = onBack) {
         JarvisSectionCard("AI Provider") {
             InfoLine(
@@ -796,7 +821,58 @@ fun IntegrationsScreen(
             ) { Text(if (uiState.accessibilityEnabled) "Accessibility Settings" else "Enable Accessibility") }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Jab ON ho to Jarvis apps/Play Store se install kar sakti hai, text par tap kar sakti hai, scroll/back/home kar sakti hai, screen padh sakti hai aur khud bhi screen dekhti rehti hai.",
+                text = "Phone Control: open apps/games/websites, install/update/uninstall from Play Store (auto-tap Install), tap/long-press, type, scroll, swipe, volume, media play/pause/next, flashlight, brightness, call/dial, SMS, WhatsApp, email, Maps navigation, alarms/timers, share, settings panels, lock, screenshot aur screen read. Sab aapke command par.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Phone Control Permissions") {
+            InfoLine(
+                "Camera (flashlight)",
+                if (cameraGranted) "Allowed" else "Not allowed",
+                if (cameraGranted) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            if (!cameraGranted) {
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = { cameraLauncher.launch(Manifest.permission.CAMERA) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Allow Camera for Flashlight") }
+            }
+            Spacer(Modifier.height(10.dp))
+            InfoLine(
+                "Contacts (call/message by name)",
+                if (contactsGranted) "Allowed" else "Not allowed",
+                if (contactsGranted) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            if (!contactsGranted) {
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = { contactsLauncher.launch(Manifest.permission.READ_CONTACTS) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Allow Contacts") }
+            }
+            Spacer(Modifier.height(10.dp))
+            val writable = Settings.System.canWrite(context)
+            InfoLine(
+                "Brightness control (modify settings)",
+                if (writable) "Allowed" else "Not allowed",
+                if (writable) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            if (!writable) {
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { JarvisAccessibilityService.openWriteSettings(context) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Allow Brightness Control") }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Flashlight ke liye Camera, naam se call/message ke liye Contacts aur brightness ke liye Modify Settings permission chahiye. Baqi phone control ke liye upar Accessibility ON honi chahiye.",
                 color = Color(0xFF93A4BE),
                 fontSize = 12.sp,
                 lineHeight = 18.sp
@@ -925,7 +1001,8 @@ fun HelpSupportScreen(
 
     JarvisSubScreen(title = "Help", onBack = onBack) {
         JarvisSectionCard("How to use Jarvis") {
-            HelpTip("🎤 Bol kar baat karein", "Home par \"Tap to speak\" ya glowing mic dabayein, phir apni baat bolein. Mic ek baar ON ho to manual stop tak continuous sunta rehta hai.")
+            HelpTip("🎤 Bol kar baat karein", "Home par \"Tap to speak\" ya glowing mic dabayein, phir apni baat bolein. Mic ek baar ON ho to manual stop tak continuous sunta rehta hai. Aapki boli hui baat screen par likhi nahi aati — bilkul Gemini voice mode ki tarah.")
+            HelpTip("⚡ Fast phone control", "Volume, screenshot, flashlight, alarm, timer, music, WhatsApp, call, settings aur apps jaise clear commands bina wait kiye turant chalte hain.")
             HelpTip("⌨️ Type karein", "Neeche input bar me likh kar Send dabayein.")
             HelpTip("☰ Menu", "Top-left menu se profile, voice, privacy, workspaces, usage aur integrations kholein.")
             HelpTip("🎭 Moods", "Profile & Account me mood chunein: Girlfriend, Boyfriend, Boss, Assistant, Best Friend ya Comedy.")
@@ -939,14 +1016,17 @@ fun HelpSupportScreen(
             listOf(
                 "Free Fire kholo",
                 "Play Store se Free Fire install karo",
-                "Instagram kholo",
-                "mujhe funny cats dikhao",
-                "screen par kya hai?",
-                "neeche scroll karo",
-                "notifications kholo",
+                "volume kam karo",
                 "screenshot lo",
+                "flashlight on karo",
+                "alarm lagao 7 baje",
+                "next song chalao",
+                "call karo 03001234567",
+                "Ali ko whatsapp karo salam",
+                "Karachi ka map kholo",
+                "wifi kholo",
                 "phone lock karo",
-                "type karo: kal milte hain",
+                "mujhe funny cats dikhao",
                 "mera naam Ali hai",
                 "mujhe neend aa rahi hai"
             ).forEach { example ->
@@ -982,7 +1062,11 @@ fun HelpSupportScreen(
             )
             HelpTip(
                 "Actions kaam nahi karte",
-                "Connected Integrations se Accessibility enable karein. Screen padhne aur apps kholne ke liye yeh zaroori hai."
+                "Connected Integrations se Accessibility ON karein. Flashlight ke liye Camera, naam se call/message ke liye Contacts aur brightness ke liye Modify Settings permission wahi se allow karein."
+            )
+            HelpTip(
+                "Jarvis slow lagti hai",
+                "Clear phone commands ab bina LLM ke turant chalte hain, listening pause 0.65s aur TTS speed bhi tez kar di gayi hai. Baqi baton ke liye fast model (jaise Gemini Flash) use karein."
             )
             HelpTip(
                 "No internet / timeout",

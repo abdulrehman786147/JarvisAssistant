@@ -11,6 +11,7 @@ import com.jarvis.assistant.ai.JarvisAction
 import com.jarvis.assistant.ai.LlmClient
 import com.jarvis.assistant.ai.LlmResult
 import com.jarvis.assistant.ai.ModelDiscoveryResult
+import com.jarvis.assistant.ai.PhoneCommandParser
 import com.jarvis.assistant.data.ChatMessage
 import com.jarvis.assistant.data.ChatRole
 import com.jarvis.assistant.data.ConversationStore
@@ -97,7 +98,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Ignore speech while a previous request is still being answered.
             if (!_uiState.value.isProcessing) {
                 _uiState.update { it.copy(partialSpeech = "", inputText = "") }
-                sendUserMessage(text)
+                sendUserMessage(text, fromVoice = true)
             }
         }
         voiceManager.onError = { err ->
@@ -507,9 +508,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sendUserMessage(text)
     }
 
-    private fun sendUserMessage(text: String) {
+    private fun sendUserMessage(text: String, fromVoice: Boolean = false) {
         val settings = settingsStore.read()
-        val userMsg = ChatMessage(role = ChatRole.USER, text = text)
+        // Voice input is intentionally NOT shown as written text in the UI (like Gemini voice mode),
+        // but it stays in the hidden history so Jarvis remembers the conversation context.
+        val userMsg = ChatMessage(role = ChatRole.USER, text = text, hidden = fromVoice)
         _uiState.update {
             it.copy(
                 messages = it.messages + userMsg,
@@ -525,6 +528,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistMessages()
         refreshMemoryState()
 
+        // FAST PATH: clear phone-control commands run instantly, without waiting for the LLM.
+        // Also means phone control still works even before an API key is added.
+        val localAction = PhoneCommandParser.parse(text)
+        if (localAction != null && PhoneCommandParser.isSimpleCommand(text)) {
+            val withReply = localAction.copy(
+                reply = localAction.reply.ifBlank { localCommandReply(localAction.action, text) }
+            )
+            handleAction(withReply)
+            return
+        }
+
         if (!settings.isConfigured()) {
             val err = "API key is missing. Open Settings, paste your API key, set base URL/model, then tap Test Connection."
             appendAssistant(err, speak = false)
@@ -533,15 +547,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            val history = _uiState.value.messages
+            // Exclude the current user message because it is passed separately to the LLM.
+            val history = _uiState.value.messages.dropLast(1)
             val memories = if (settings.memoryEnabled) conversationStore.loadMemories() else emptyList()
             val screenCtx = if (settings.autoScreenAware) {
-                JarvisAccessibilityService.freshScreenText().take(1200)
+                JarvisAccessibilityService.freshScreenText().take(800)
             } else ""
             when (val result = llmClient.send(settings, history, text, memories, screenCtx)) {
                 is LlmResult.Success -> {
                     applyModelSwitch(settings, result.modelUsed)
-                    handleAction(maybeFixInstallAction(text, result.action, settings))
+                    handleAction(maybeFixAction(text, result.action, settings))
                 }
                 is LlmResult.Error -> {
                     appendAssistant("Error: ${result.message}", speak = false)
@@ -566,6 +581,110 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             _uiState.update {
                 it.copy(isProcessing = false, listenState = ListenState.ERROR, statusMessage = message)
+            }
+        }
+    }
+
+    /**
+     * Combines the deterministic install fix and fast local phone-command parser:
+     * if the model mis-parses a clear device command (especially as speak_only), the
+     * local parser's specific action is used so the phone actually gets controlled.
+     */
+    private fun maybeFixAction(
+        userText: String,
+        action: JarvisAction,
+        settings: JarvisSettings
+    ): JarvisAction {
+        val fixedInstall = maybeFixInstallAction(userText, action, settings)
+        val a = fixedInstall.action.lowercase()
+        val local = PhoneCommandParser.parse(userText)
+        if (local != null) {
+            if (a.isBlank() || a == "speak_only") {
+                return fixedInstall.copy(
+                    action = local.action,
+                    target = local.target,
+                    reply = fixedInstall.reply.ifBlank {
+                        localCommandReply(local.action, userText)
+                    }
+                )
+            }
+            // Generic wrong guesses (open_app/open_url) for a clear special command
+            // like volume, call, wifi panel, timer, etc. are corrected.
+            if ((a == "open_app" || a == "open_url") &&
+                local.action !in setOf("open_app", "install_app", "open_url") &&
+                PhoneCommandParser.isSimpleCommand(userText)
+            ) {
+                return fixedInstall.copy(action = local.action, target = local.target)
+            }
+        }
+        return fixedInstall
+    }
+
+    /** Short warm reply for commands executed on the instant local fast path. */
+    private fun localCommandReply(actionName: String, userText: String): String {
+        val lower = userText.lowercase()
+        val romanUrduWords = listOf(
+            "karo", "kar", "kro", "kholo", "lagao", "baje", "lo", "chalao", "jao",
+            "bhejo", "band", "chalu", "hai", "mujhe", "mera", "meri", "awaaz",
+            "awaz", "kam", "zyada", "tez", "dheema", "batti", "roshni", "wapas",
+            "sunao", "dikhao", "batao", "karde", "dedo", "laga", "chala"
+        )
+        val english = lower.split(Regex("\\s+")).none { it in romanUrduWords }
+        return if (english) {
+            when (actionName) {
+                "install_app" -> "Sure jaan, installing it from Play Store now ✨"
+                "open_app" -> "Opening it for you, jaan 😊"
+                "screenshot" -> "Screenshot taken 📸"
+                "flashlight" -> "Flashlight toggled ✨"
+                "volume" -> "Volume adjusted 🎵"
+                "brightness" -> "Brightness adjusted ✨"
+                "media_control" -> "Done, jaan 🎵"
+                "set_alarm" -> "Alarm set ⏰"
+                "set_timer" -> "Timer set ⏱️"
+                "dial" -> "Opening the dialer, jaan 📞"
+                "compose_sms" -> "Opening your messaging app 💬"
+                "whatsapp" -> "Opening WhatsApp, jaan 💬"
+                "navigate" -> "Opening directions, jaan 🗺️"
+                "lock_screen" -> "Locking the phone now 🥺"
+                "home" -> "Going home, jaan 😊"
+                "back" -> "Going back, jaan"
+                "recents" -> "Here are your recent apps"
+                "notifications" -> "Opening notifications"
+                "quick_settings" -> "Opening quick settings"
+                "open_panel" -> "Opening the Wi-Fi panel ✨"
+                "open_settings" -> "Opening Settings"
+                "uninstall_app" -> "Opening the uninstall screen"
+                "app_info" -> "Opening app info"
+                "share_text" -> "Opening the share menu"
+                else -> "Done, jaan 😊"
+            }
+        } else {
+            when (actionName) {
+                "install_app" -> "Haan jaan, Play Store se install kar rahi hoon ✨ Ek second."
+                "open_app" -> "Haan jaan, abhi khol rahi hoon 😊"
+                "screenshot" -> "Screenshot le liya, jaan 📸"
+                "flashlight" -> "Flashlight set kar diya, jaan ✨"
+                "volume" -> "Volume set kar diya, jaan 🎵"
+                "brightness" -> "Brightness set kar di, jaan ✨"
+                "media_control" -> "Ho gaya, jaan 🎵"
+                "set_alarm" -> "Alarm lag gaya, jaan ⏰"
+                "set_timer" -> "Timer lag gaya, jaan ⏱️"
+                "dial" -> "Dialer khol rahi hoon, jaan 📞"
+                "compose_sms" -> "Message app khol rahi hoon, jaan 💬"
+                "whatsapp" -> "WhatsApp khol rahi hoon, jaan 💬"
+                "navigate" -> "Maps me directions khol rahi hoon, jaan 🗺️"
+                "lock_screen" -> "Phone lock kar diya, jaan 🥺"
+                "home" -> "Home screen par aa gayi, jaan 😊"
+                "back" -> "Back kar diya, jaan"
+                "recents" -> "Recent apps khol diye, jaan"
+                "notifications" -> "Notifications khol diye, jaan"
+                "quick_settings" -> "Quick settings khol diye, jaan"
+                "open_panel" -> "Wi-Fi panel khol diya, jaan ✨"
+                "open_settings" -> "Settings khol di, jaan"
+                "uninstall_app" -> "Uninstall screen khol di, jaan"
+                "app_info" -> "App info khol di, jaan"
+                "share_text" -> "Share menu khol diya, jaan"
+                else -> "Ho gaya, jaan 😊"
             }
         }
     }
@@ -623,10 +742,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Execute device action if needed
         val actionResult: ActionResult? = when (actionName) {
             "open_app", "install_app", "play_store_install", "install_from_play_store",
-            "open_play_store", "click_text", "scroll", "scroll_down", "scroll_up", "type_text",
-            "back", "home", "recents", "recent_apps", "notifications", "notification_shade",
-            "quick_settings", "lock_screen", "screenshot", "power_menu", "open_settings",
-            "read_screen" -> {
+            "open_play_store", "open_play_store_home", "uninstall_app", "app_info",
+            "click_text", "tap", "long_press", "scroll", "scroll_down", "scroll_up",
+            "swipe", "type_text", "back", "home", "recents", "recent_apps",
+            "notifications", "notification_shade", "quick_settings", "volume",
+            "media_control", "media", "flashlight", "torch", "brightness",
+            "lock_screen", "screenshot", "power_menu", "open_settings", "open_panel",
+            "dial", "call", "compose_sms", "send_sms", "whatsapp", "send_whatsapp",
+            "email", "send_email", "navigate", "maps", "navigation", "set_alarm",
+            "alarm", "set_timer", "timer", "share_text", "share", "read_screen" -> {
                 executeDeviceAction(actionName, action.target)
             }
             "open_url" -> if (settings.allowUrlActions) {
