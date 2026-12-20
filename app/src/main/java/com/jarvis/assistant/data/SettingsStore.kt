@@ -40,10 +40,13 @@ class SettingsStore(context: Context) {
             darkMode = prefs.getBoolean(KEY_DARK_MODE, true),
             profileName = prefs.getString(KEY_PROFILE_NAME, "") ?: "",
             profileNickname = prefs.getString(KEY_PROFILE_NICKNAME, "") ?: "",
-            voicePitch = prefs.getFloat(KEY_VOICE_PITCH, 1.15f),
-            voiceRate = prefs.getFloat(KEY_VOICE_RATE, 1.08f),
+            voicePitch = prefs.getFloat(KEY_VOICE_PITCH, 1.12f),
+            voiceRate = prefs.getFloat(KEY_VOICE_RATE, 1.02f),
             memoryEnabled = prefs.getBoolean(KEY_MEMORY_ENABLED, true),
             allowUrlActions = prefs.getBoolean(KEY_URL_ACTIONS, true),
+            mood = prefs.getString(KEY_MOOD, "girlfriend") ?: "girlfriend",
+            elevenLabsApiKey = prefs.getString(KEY_ELEVEN_KEY, "") ?: "",
+            elevenLabsVoiceId = prefs.getString(KEY_ELEVEN_VOICE, "EXAVITQu4vr4xnSDxMaL") ?: "EXAVITQu4vr4xnSDxMaL",
             availableModels = (prefs.getString(KEY_AVAILABLE_MODELS, "") ?: "")
                 .split("\n")
                 .map { it.trim() }
@@ -66,6 +69,9 @@ class SettingsStore(context: Context) {
             .putFloat(KEY_VOICE_RATE, settings.voiceRate)
             .putBoolean(KEY_MEMORY_ENABLED, settings.memoryEnabled)
             .putBoolean(KEY_URL_ACTIONS, settings.allowUrlActions)
+            .putString(KEY_MOOD, settings.mood)
+            .putString(KEY_ELEVEN_KEY, settings.elevenLabsApiKey)
+            .putString(KEY_ELEVEN_VOICE, settings.elevenLabsVoiceId)
             .putString(KEY_AVAILABLE_MODELS, settings.availableModels.joinToString("\n"))
             .apply()
         _settings.value = settings.copy(
@@ -93,6 +99,9 @@ class SettingsStore(context: Context) {
         private const val KEY_VOICE_RATE = "voice_rate"
         private const val KEY_MEMORY_ENABLED = "memory_enabled"
         private const val KEY_URL_ACTIONS = "url_actions"
+        private const val KEY_MOOD = "mood"
+        private const val KEY_ELEVEN_KEY = "elevenlabs_api_key"
+        private const val KEY_ELEVEN_VOICE = "elevenlabs_voice_id"
         private const val KEY_AVAILABLE_MODELS = "available_models"
 
         const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
@@ -119,30 +128,20 @@ data class JarvisSettings(
     val darkMode: Boolean = true,
     val profileName: String = "",
     val profileNickname: String = "",
-    val voicePitch: Float = 1.15f,
-    val voiceRate: Float = 1.08f,
+    val voicePitch: Float = 1.12f,
+    val voiceRate: Float = 1.02f,
     val memoryEnabled: Boolean = true,
     val allowUrlActions: Boolean = true,
+    val mood: String = "girlfriend",
+    val elevenLabsApiKey: String = "",
+    val elevenLabsVoiceId: String = "EXAVITQu4vr4xnSDxMaL",
     // Ordered list of models available for this API key.
     // Used to auto-switch to the next model when the current one is rate-limited/overloaded.
     val availableModels: List<String> = emptyList()
 ) {
     fun isConfigured(): Boolean = apiKey.isNotBlank() && baseUrl.isNotBlank() && modelName.isNotBlank()
 
-    fun languageDisplayName(): String = when (language) {
-        "ur" -> "Urdu"
-        "en" -> "English"
-        "hi" -> "Hindi"
-        "ar" -> "Arabic"
-        "auto" -> "Auto (detect)"
-        else -> language
-    }
+    fun languageDisplayName(): String = Languages.labelFor(language)
 
-    fun bcp47Tag(): String = when (language) {
-        "ur" -> "ur-PK"
-        "en" -> "en-US"
-        "hi" -> "hi-IN"
-        "ar" -> "ar-SA"
-        else -> "" // auto
-    }
+    fun bcp47Tag(): String = Languages.bcp47For(language)
 }

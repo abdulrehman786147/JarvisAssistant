@@ -353,7 +353,7 @@ class LlmClient {
         val systemInstruction = JsonObject().apply {
             add("parts", JsonArray().apply {
                 add(JsonObject().apply {
-                    addProperty("text", ActionSchema.systemPrompt(settings.language, memories))
+                    addProperty("text", ActionSchema.systemPrompt(settings.language, memories, settings.mood))
                 })
             })
         }
@@ -455,7 +455,7 @@ class LlmClient {
         val messages = JsonArray()
         messages.add(JsonObject().apply {
             addProperty("role", "system")
-            addProperty("content", ActionSchema.systemPrompt(settings.language, memories))
+            addProperty("content", ActionSchema.systemPrompt(settings.language, memories, settings.mood))
         })
         val recent = history.takeLast(16).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
         for (msg in recent) {

@@ -57,7 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.MainViewModel
 import com.jarvis.assistant.R
 import com.jarvis.assistant.accessibility.JarvisAccessibilityService
-import com.jarvis.assistant.data.JarvisSettings
+import com.jarvis.assistant.data.Languages
 import com.jarvis.assistant.ui.components.AtomLogo
 import com.jarvis.assistant.ui.components.SpaceBackground
 
@@ -318,17 +318,11 @@ fun SettingsScreen(
                     expanded = languageExpanded,
                     onDismissRequest = { languageExpanded = false }
                 ) {
-                    listOf(
-                        "auto" to "Auto (detect user's language)",
-                        "ur" to "Urdu",
-                        "en" to "English",
-                        "hi" to "Hindi",
-                        "ar" to "Arabic"
-                    ).forEach { (code, label) ->
+                    Languages.all.forEach { lang ->
                         DropdownMenuItem(
-                            text = { Text(label) },
+                            text = { Text(lang.label) },
                             onClick = {
-                                viewModel.setLanguage(code)
+                                viewModel.setLanguage(lang.code)
                                 languageExpanded = false
                             }
                         )

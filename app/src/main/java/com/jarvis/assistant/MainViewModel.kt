@@ -15,6 +15,7 @@ import com.jarvis.assistant.data.ChatMessage
 import com.jarvis.assistant.data.ChatRole
 import com.jarvis.assistant.data.ConversationStore
 import com.jarvis.assistant.data.JarvisSettings
+import com.jarvis.assistant.data.Languages
 import com.jarvis.assistant.data.SavedWorkspace
 import com.jarvis.assistant.data.SettingsStore
 import com.jarvis.assistant.data.UsageStats
@@ -178,13 +179,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun updateElevenLabs(apiKey: String, voiceId: String) {
+        val cur = settingsStore.read()
+        settingsStore.save(
+            cur.copy(
+                elevenLabsApiKey = apiKey.trim(),
+                elevenLabsVoiceId = voiceId.trim().ifBlank { "EXAVITQu4vr4xnSDxMaL" }
+            )
+        )
+        _uiState.update {
+            it.copy(
+                statusMessage = if (apiKey.isBlank()) "Using best Android female voice"
+                else "ElevenLabs premium voice enabled"
+            )
+        }
+    }
+
+    fun setMood(moodKey: String) {
+        settingsStore.save(settingsStore.read().copy(mood = moodKey))
+        _uiState.update { it.copy(statusMessage = "Mood: $moodKey") }
+    }
+
     fun testVoice() {
         val s = settingsStore.read()
         voiceManager.speak(
-            "Assalam o alaikum jaan! Main Jarvis hoon, tumhari pyari AI girlfriend. Kaisi ho tum?",
+            "Assalam o alaikum jaan! Main Jarvis hoon, tumhari pyari AI companion. Kaisi ho tum?",
             s.language,
             s.voicePitch,
-            s.voiceRate
+            s.voiceRate,
+            s.elevenLabsApiKey,
+            s.elevenLabsVoiceId
         )
     }
 
@@ -478,7 +502,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         // Execute device action if needed
         val actionResult: ActionResult? = when (actionName) {
-            "open_app", "click_text", "scroll", "back", "home", "read_screen" -> {
+            "open_app", "click_text", "scroll", "scroll_down", "scroll_up", "type_text",
+            "back", "home", "recents", "recent_apps", "notifications", "notification_shade",
+            "quick_settings", "lock_screen", "screenshot", "power_menu", "open_settings",
+            "read_screen" -> {
                 executeDeviceAction(actionName, action.target)
             }
             "open_url" -> if (settings.allowUrlActions) {
@@ -524,7 +551,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (settings.autoSpeak) {
             val speakLang = action.language?.let { bcpToShort(it) } ?: settings.language
-            voiceManager.speak(finalReply, speakLang, settings.voicePitch, settings.voiceRate)
+            voiceManager.speak(
+                finalReply,
+                speakLang,
+                settings.voicePitch,
+                settings.voiceRate,
+                settings.elevenLabsApiKey,
+                settings.elevenLabsVoiceId
+            )
         } else {
             _uiState.update { it.copy(listenState = ListenState.IDLE, statusMessage = "Ready") }
         }
@@ -570,24 +604,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun bcpToShort(tag: String): String {
-        val t = tag.lowercase()
-        return when {
-            t.startsWith("ur") -> "ur"
-            t.startsWith("en") -> "en"
-            t.startsWith("hi") -> "hi"
-            t.startsWith("ar") -> "ar"
-            else -> "auto"
-        }
+        val code = Languages.codeForBcp47(tag)
+        return if (code == "auto") "auto" else code
     }
 
-    private fun languageLabel(code: String): String = when (code) {
-        "ur" -> "Urdu"
-        "en" -> "English"
-        "hi" -> "Hindi"
-        "ar" -> "Arabic"
-        "auto" -> "Auto (detect)"
-        else -> code
-    }
+    private fun languageLabel(code: String): String = Languages.labelFor(code)
 
     fun startService() {
         JarvisService.start(app)

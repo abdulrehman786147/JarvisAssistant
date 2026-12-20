@@ -3,6 +3,7 @@ package com.jarvis.assistant.accessibility
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
@@ -56,8 +57,22 @@ class JarvisAccessibilityService : AccessibilityService() {
             "open_app" -> openApp(target)
             "click_text" -> clickByText(target)
             "scroll" -> scroll(target)
+            "scroll_down" -> scroll("down")
+            "scroll_up" -> scroll("up")
+            "type_text" -> typeText(target)
             "back" -> doGlobal(GLOBAL_ACTION_BACK, "Back")
             "home" -> doGlobal(GLOBAL_ACTION_HOME, "Home")
+            "recents", "recent_apps" -> doGlobal(GLOBAL_ACTION_RECENTS, "Recent apps")
+            "notifications", "notification_shade" -> doGlobal(GLOBAL_ACTION_NOTIFICATIONS, "Notification shade")
+            "quick_settings" -> doGlobal(GLOBAL_ACTION_QUICK_SETTINGS, "Quick settings")
+            "lock_screen" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                doGlobal(GLOBAL_ACTION_LOCK_SCREEN, "Lock screen")
+            } else ActionResult(false, "Lock screen requires Android 9+.")
+            "screenshot" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                doGlobal(GLOBAL_ACTION_TAKE_SCREENSHOT, "Screenshot")
+            } else ActionResult(false, "Screenshot action requires Android 11+.")
+            "power_menu" -> doGlobal(GLOBAL_ACTION_POWER_DIALOG, "Power menu")
+            "open_settings" -> openSystemSettings()
             "read_screen" -> readScreen()
             "speak_only" -> ActionResult(true, "No device action needed.")
             else -> ActionResult(false, "Unknown action: $name")
@@ -65,17 +80,102 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     private fun openApp(packageName: String?): ActionResult {
-        val pkg = packageName?.trim().orEmpty()
-        if (pkg.isBlank()) return ActionResult(false, "No package name provided.")
+        val query = packageName?.trim().orEmpty()
+        if (query.isBlank()) return ActionResult(false, "No app name or package provided.")
         return try {
             val pm = applicationContext.packageManager
-            val launchIntent = pm.getLaunchIntentForPackage(pkg)
-                ?: return ActionResult(false, "App not found: $pkg. Make sure it is installed.")
+            val launchIntent = pm.getLaunchIntentForPackage(query)
+                ?: findLaunchIntentByLabel(pm, query)
+                ?: return ActionResult(false, "App not found: $query. Make sure it is installed.")
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(launchIntent)
-            ActionResult(true, "Launched $pkg")
+            ActionResult(true, "Launched $query")
         } catch (e: Exception) {
-            ActionResult(false, "Failed to launch $pkg: ${e.message}")
+            ActionResult(false, "Failed to launch $query: ${e.message}")
+        }
+    }
+
+    /**
+     * Lets the model pass an app's visible name ("Free Fire", "Instagram") instead of a
+     * package name: finds the best matching installed app and returns its launch intent.
+     */
+    private fun findLaunchIntentByLabel(pm: PackageManager, query: String): Intent? {
+        val apps = try {
+            pm.getInstalledApplications(PackageManager.GET_META_DATA)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val q = query.lowercase().trim()
+        val selfPkg = applicationContext.packageName
+        var bestScore = 0
+        var bestPkg: String? = null
+        for (info in apps) {
+            if (info.packageName == selfPkg) continue
+            val label = try {
+                pm.getApplicationLabel(info).toString()
+            } catch (_: Exception) {
+                info.packageName
+            }
+            val l = label.lowercase()
+            val pkg = info.packageName.lowercase()
+            val score = when {
+                l == q -> 100
+                l.startsWith(q) -> 85
+                l.contains(q) -> 70
+                q.contains(l) && l.length >= 3 -> 60
+                pkg == q -> 95
+                pkg.endsWith(".$q") || pkg.contains(q) -> 45
+                else -> 0
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestPkg = info.packageName
+            }
+        }
+        return bestPkg?.let { pm.getLaunchIntentForPackage(it) }
+    }
+
+    private fun typeText(target: String?): ActionResult {
+        val text = target?.trim().orEmpty()
+        if (text.isBlank()) return ActionResult(false, "No text provided to type.")
+        val root = rootInActiveWindow ?: return ActionResult(false, "No active window to type in. Is Accessibility enabled?")
+        var node: AccessibilityNodeInfo? = try {
+            root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        } catch (_: Exception) {
+            null
+        }
+        if (node == null || !node.isEditable) {
+            val editables = mutableListOf<AccessibilityNodeInfo>()
+            collectEditable(root, editables)
+            node = editables.firstOrNull()
+        }
+        if (node == null) return ActionResult(false, "No text field found on screen.")
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return if (ok) ActionResult(true, "Typed \"$text\"")
+        else ActionResult(false, "Could not type into the text field.")
+    }
+
+    private fun collectEditable(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
+        if (node.isEditable) out.add(AccessibilityNodeInfo.obtain(node))
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            collectEditable(child, out)
+            child.recycle()
+        }
+    }
+
+    private fun openSystemSettings(): ActionResult {
+        return try {
+            val intent = Intent(Settings.ACTION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            ActionResult(true, "Opened Settings")
+        } catch (e: Exception) {
+            ActionResult(false, "Could not open Settings: ${e.message}")
         }
     }
 

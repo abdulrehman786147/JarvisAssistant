@@ -2,6 +2,7 @@ package com.jarvis.assistant.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -18,6 +20,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -41,6 +44,8 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.MainViewModel
 import com.jarvis.assistant.accessibility.JarvisAccessibilityService
 import com.jarvis.assistant.data.ChatRole
+import com.jarvis.assistant.data.Languages
+import com.jarvis.assistant.data.Moods
 import com.jarvis.assistant.ui.components.JarvisSectionCard
 import com.jarvis.assistant.ui.components.JarvisSubScreen
 import com.jarvis.assistant.voice.ListenState
@@ -162,6 +167,38 @@ fun ProfileScreen(
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Save Profile") }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Mood & Personality") {
+            Text(
+                text = "Jarvis ka mood/tone chunein — agla reply usi style me hoga:",
+                color = Color(0xFFB6C4DA),
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Moods.all.forEach { mood ->
+                    FilterChip(
+                        selected = settings.mood.equals(mood.key, ignoreCase = true),
+                        onClick = { viewModel.setMood(mood.key) },
+                        label = { Text("${mood.emoji} ${mood.label}") }
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = Moods.byKey(settings.mood).description,
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
         }
 
         Spacer(Modifier.height(16.dp))
@@ -308,10 +345,13 @@ fun VoiceAudioScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val settings = uiState.settings
+    val context = LocalContext.current
 
     var languageExpanded by remember { mutableStateOf(false) }
     var pitch by remember(settings.voicePitch) { mutableStateOf(settings.voicePitch) }
     var rate by remember(settings.voiceRate) { mutableStateOf(settings.voiceRate) }
+    var elevenKey by remember(settings.elevenLabsApiKey) { mutableStateOf(settings.elevenLabsApiKey) }
+    var elevenVoice by remember(settings.elevenLabsVoiceId) { mutableStateOf(settings.elevenLabsVoiceId) }
 
     JarvisSubScreen(title = "Voice", onBack = onBack) {
         JarvisSectionCard("Voice Replies") {
@@ -360,6 +400,71 @@ fun VoiceAudioScreen(
 
         Spacer(Modifier.height(16.dp))
 
+        JarvisSectionCard("Premium Voice (ElevenLabs)") {
+            InfoLine(
+                "Status",
+                if (settings.elevenLabsApiKey.isBlank()) "Off — using Android female voice"
+                else "ON — premium natural voice",
+                if (settings.elevenLabsApiKey.isBlank()) Color(0xFFFBBF24) else Color(0xFF4ADE80)
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "ElevenLabs jaisi premium natural voice ke liye apni ElevenLabs API key paste karein (elevenlabs.io se free key milti hai). Key na ho to Jarvis Android ki sabse sweet female voice use karti hai.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            Text("Popular female voices:", color = Color(0xFFE2E8F0), fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "Bella" to "EXAVITQu4vr4xnSDxMaL",
+                    "Rachel" to "21m00Tcm4TlvDq8ikWAM",
+                    "Elli" to "MF3mGyEYCl7XYWbV9V6O",
+                    "Domi" to "AZnzlk1XvdvUeBnXmlld"
+                ).forEach { (name, id) ->
+                    FilterChip(
+                        selected = elevenVoice == id,
+                        onClick = { elevenVoice = id },
+                        label = { Text(name) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = elevenKey,
+                onValueChange = { elevenKey = it },
+                label = { Text("ElevenLabs API key (optional)") },
+                placeholder = { Text("paste your xi-api-key here") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = elevenVoice,
+                onValueChange = { elevenVoice = it },
+                label = { Text("Voice ID") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    viewModel.updateElevenLabs(elevenKey, elevenVoice)
+                    Toast.makeText(context, "Premium voice settings saved", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Save ElevenLabs Voice") }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
         JarvisSectionCard("Language") {
             ExposedDropdownMenuBox(
                 expanded = languageExpanded,
@@ -379,17 +484,11 @@ fun VoiceAudioScreen(
                     expanded = languageExpanded,
                     onDismissRequest = { languageExpanded = false }
                 ) {
-                    listOf(
-                        "auto" to "Auto (detect user's language)",
-                        "ur" to "Urdu",
-                        "en" to "English",
-                        "hi" to "Hindi",
-                        "ar" to "Arabic"
-                    ).forEach { (code, label) ->
+                    Languages.all.forEach { lang ->
                         DropdownMenuItem(
-                            text = { Text(label) },
+                            text = { Text(lang.label) },
                             onClick = {
-                                viewModel.setLanguage(code)
+                                viewModel.setLanguage(lang.code)
                                 languageExpanded = false
                             }
                         )
@@ -793,6 +892,7 @@ fun HelpSupportScreen(
             HelpTip("🎤 Bol kar baat karein", "Home par \"Tap to speak\" ya glowing mic dabayein, phir apni baat bolein.")
             HelpTip("⌨️ Type karein", "Neeche input bar me likh kar Send dabayein.")
             HelpTip("☰ Menu", "Top-left menu se profile, voice, privacy, workspaces, usage aur integrations kholein.")
+            HelpTip("🎭 Moods", "Profile & Account me mood chunein: Girlfriend, Boyfriend, Boss, Assistant, Best Friend ya Comedy.")
             HelpTip("💾 Memory", "Apni personal baatein bataein — Jarvis unhein yaad rakhegi (Privacy screen se ON/OFF kar sakte hain).")
         }
 
@@ -801,9 +901,14 @@ fun HelpSupportScreen(
         JarvisSectionCard("Example Commands") {
             listOf(
                 "Free Fire kholo",
-                "WhatsApp kholo",
+                "Instagram kholo",
                 "mujhe funny cats dikhao",
                 "meri screen padho",
+                "neeche scroll karo",
+                "notifications kholo",
+                "screenshot lo",
+                "phone lock karo",
+                "type karo: kal milte hain",
                 "mera naam Ali hai",
                 "mujhe neend aa rahi hai"
             ).forEach { example ->
@@ -827,7 +932,7 @@ fun HelpSupportScreen(
             HelpTip(
                 "Jarvis bolti nahi",
                 "Voice & Audio Settings me \"Automatically speak replies\" ON karein aur \"Test Current Voice\" dabayein. " +
-                    "Android Settings → Text-to-speech output me voice pack install karein."
+                    "Best quality ke liye ElevenLabs API key add karein; warna Android Settings → Text-to-speech output me voice pack install karein."
             )
             HelpTip(
                 "Actions kaam nahi karte",
