@@ -151,6 +151,12 @@ Notes:
 
 ---
 
+## Persona
+
+Jarvis talks like a caring, playful AI girlfriend — warm, affectionate and supportive — while still being a safe phone assistant that can open apps, read the screen and scroll when asked. Reply language follows the user (Roman Urdu in → Roman Urdu out). Romance stays tasteful (no explicit content).
+
+---
+
 ## Auto model selection & automatic fallback
 
 - **Paste API key → model auto-selects:** On the Settings screen, when the API key is entered (e.g. `AIza...` for Gemini or `sk-...` for OpenAI-compatible), Jarvis auto-detects the provider/base URL, fetches the live list of chat models for that key, picks the best one (newest stable Flash/mini model first), saves it, and stores the rest as an ordered fallback chain. You can also tap **Auto** next to Model Name to re-run detection manually.

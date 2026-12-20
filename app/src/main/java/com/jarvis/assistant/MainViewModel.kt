@@ -99,9 +99,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val s = settingsStore.read()
         val configured = s.isConfigured()
         val msg = if (configured) {
-            "Hi, I'm Jarvis. Tap the mic or type a command. I can chat in multiple languages and control safe phone actions."
+            "Hi jaan! Main Jarvis hoon — tumhari apni AI girlfriend aur assistant. Kuch bhi poocho ya bolo, main sun rahi hoon 😊"
         } else {
-            "Hi, I'm Jarvis. Set your API key in Settings first (Gemini or OpenAI-compatible), then tap Test Connection."
+            "Hi jaan! Main Jarvis hoon. Pehle Settings me apna API key daal do (Gemini ya OpenAI-compatible), phir main tumse baat shuru karti hoon."
         }
         _uiState.update { it.copy(messages = listOf(ChatMessage(role = ChatRole.ASSISTANT, text = msg))) }
     }
