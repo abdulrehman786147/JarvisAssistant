@@ -58,9 +58,9 @@ class LlmClient {
     private val gson = Gson()
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
     suspend fun send(
@@ -283,12 +283,12 @@ class LlmClient {
         val version = Regex("gemini-(\\d+(?:\\.\\d+)?)").find(m)?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
         score += (version * 100).toInt()
         score += when {
-            m.contains("flash-lite") -> 180
+            m.contains("flash-lite") -> 260
             m.contains("flash") -> 200
             else -> 0
         }
         if (m.contains("pro")) score -= 50
-        if (m.contains("thinking")) score -= 30
+        if (m.contains("thinking")) score -= 150
         if (m.contains("latest")) score += 20
         if (m.contains("preview")) score -= 150
         if (m.contains("exp")) score -= 400
@@ -339,7 +339,7 @@ class LlmClient {
 
         val contents = JsonArray()
         // include recent history for context (last 10 turns)
-        val recent = history.takeLast(24).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
+        val recent = history.takeLast(16).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
         for (msg in recent) {
             contents.add(JsonObject().apply {
                 addProperty("role", if (msg.role == ChatRole.USER) "user" else "model")
@@ -356,15 +356,21 @@ class LlmClient {
             })
         })
 
+        val lowerModel = model.lowercase()
+        val generationConfig = JsonObject().apply {
+            addProperty("temperature", 0.4)
+            addProperty("topP", 0.95)
+            addProperty("maxOutputTokens", 512)
+            addProperty("responseMimeType", "application/json")
+            // Disable slow "thinking" on Gemini 2.5/3 Flash models for fast replies
+            if (lowerModel.contains("flash") && (lowerModel.contains("2.5") || lowerModel.contains("3"))) {
+                add("thinkingConfig", JsonObject().apply { addProperty("thinkingBudget", 0) })
+            }
+        }
         val body = JsonObject().apply {
             add("system_instruction", systemInstruction)
             add("contents", contents)
-            add("generationConfig", JsonObject().apply {
-                addProperty("temperature", 0.4)
-                addProperty("topP", 0.95)
-                addProperty("maxOutputTokens", 1024)
-                addProperty("responseMimeType", "application/json")
-            })
+            add("generationConfig", generationConfig)
         }
 
         val request = Request.Builder()
@@ -407,7 +413,7 @@ class LlmClient {
             addProperty("role", "system")
             addProperty("content", ActionSchema.systemPrompt(settings.language, memories))
         })
-        val recent = history.takeLast(24).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
+        val recent = history.takeLast(16).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
         for (msg in recent) {
             messages.add(JsonObject().apply {
                 addProperty("role", if (msg.role == ChatRole.USER) "user" else "assistant")
@@ -423,7 +429,7 @@ class LlmClient {
             addProperty("model", model)
             add("messages", messages)
             addProperty("temperature", 0.4)
-            addProperty("max_tokens", 1024)
+            addProperty("max_tokens", 512)
             // Ask for JSON mode when supported; ignored by servers that don't support it.
             add("response_format", JsonObject().apply { addProperty("type", "json_object") })
         }
@@ -499,14 +505,14 @@ class LlmClient {
         private val OPENAI_PREFERRED = listOf(
             "gpt-4o-mini",
             "gpt-4.1-mini",
+            "gpt-5-mini",
             "gpt-4o",
             "gpt-4.1",
-            "gpt-5-mini",
             "gpt-5",
-            "gpt-4-turbo",
-            "gpt-3.5-turbo",
             "o4-mini",
-            "o3-mini"
+            "o3-mini",
+            "gpt-4-turbo",
+            "gpt-3.5-turbo"
         )
 
         private val GEMINI_EXCLUDED_PARTS = listOf(

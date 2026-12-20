@@ -80,10 +80,12 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         }
         val engine = tts ?: return
         val locale = resolveLocale(languageTag)
+        var usedLocale = locale
         val result = engine.setLanguage(locale)
         if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
             // Fallback to default/device locale
             val fallback = Locale.getDefault()
+            usedLocale = fallback
             val fallbackResult = engine.setLanguage(fallback)
             if (fallbackResult == TextToSpeech.LANG_MISSING_DATA || fallbackResult == TextToSpeech.LANG_NOT_SUPPORTED) {
                 mainHandler.post {
@@ -96,8 +98,50 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 }
             }
         }
+        // Sweet, feminine, slightly fast voice for Jarvis
+        applySweetVoice(engine, usedLocale)
         mainHandler.post { onStateChanged?.invoke(ListenState.SPEAKING) }
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_utterance_${System.currentTimeMillis()}")
+    }
+
+    /**
+     * Picks the most feminine/sweet sounding voice available for the locale
+     * (e.g. Google TTS "female" voices / names containing sfg) and tunes pitch/rate.
+     */
+    private fun applySweetVoice(engine: TextToSpeech, locale: Locale) {
+        try {
+            engine.setPitch(1.15f)
+            engine.setSpeechRate(1.08f)
+            val voices = engine.voices ?: return
+            val matching = voices.filter {
+                it.locale.language.equals(locale.language, ignoreCase = true)
+            }
+            if (matching.isEmpty()) return
+            val best = matching.maxByOrNull { voice ->
+                val name = voice.name.lowercase()
+                val features = try {
+                    voice.features?.map { it.lowercase() } ?: emptyList()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                var score = 0
+                if (features.any { it.contains("female") }) score += 100
+                if (name.contains("female")) score += 100
+                // Common Google TTS female voice ids, e.g. en-us-x-sfg-local
+                if (name.contains("-sfg") || name.contains("sfg-") || name.contains("tpf") || name.contains("gba")) score += 40
+                if (name.contains("male") && !name.contains("female")) score -= 80
+                if (features.any { it.contains("male") } && features.none { it.contains("female") }) score -= 80
+                if (voice.locale.country.equals(locale.country, ignoreCase = true)) score += 15
+                if (!voice.isNetworkConnectionRequired) score += 10
+                score += voice.quality
+                score
+            }
+            if (best != null) {
+                engine.setVoice(best)
+            }
+        } catch (_: Exception) {
+            // Keep the default voice if this engine doesn't expose voice lists
+        }
     }
 
     fun stopSpeaking() {
