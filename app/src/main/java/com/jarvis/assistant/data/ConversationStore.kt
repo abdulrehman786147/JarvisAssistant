@@ -95,6 +95,64 @@ class ConversationStore(context: Context) {
         prefs.edit().putString(KEY_WORKSPACES, gson.toJson(workspaces.takeLast(MAX_WORKSPACES))).apply()
     }
 
+    /**
+     * Adds Jarvis's ready-made workspaces (games, social, media, tools, time,
+     * lifestyle) once, so the user gets useful shortcuts of every kind out of
+     * the box. Existing user workspaces are kept, and if the user later deletes
+     * any default workspace it will not be re-added.
+     */
+    fun ensureDefaultWorkspaces() {
+        if (prefs.getBoolean(KEY_WORKSPACES_SEEDED, false)) return
+        val existing = loadWorkspaces()
+        val existingTitles = existing.map { it.title.trim().lowercase() }.toSet()
+        val defaults = defaultWorkspaces().filter {
+            it.title.trim().lowercase() !in existingTitles
+        }
+        saveWorkspaces(defaults + existing)
+        prefs.edit().putBoolean(KEY_WORKSPACES_SEEDED, true).apply()
+    }
+
+    private fun defaultWorkspaces(): List<SavedWorkspace> = listOf(
+        // Games
+        SavedWorkspace("🎮 Free Fire Mode", "Free Fire kholo"),
+        SavedWorkspace("🎮 Free Fire MAX", "Free Fire MAX kholo"),
+        // Social
+        SavedWorkspace("💬 WhatsApp", "WhatsApp kholo"),
+        SavedWorkspace("📸 Instagram", "Instagram kholo"),
+        SavedWorkspace("👥 Facebook", "Facebook kholo"),
+        SavedWorkspace("✈️ Telegram", "Telegram kholo"),
+        SavedWorkspace("👻 Snapchat", "Snapchat kholo"),
+        SavedWorkspace("🎵 TikTok", "TikTok kholo"),
+        // Media
+        SavedWorkspace("▶️ YouTube", "YouTube kholo"),
+        SavedWorkspace("🎧 Spotify Music", "Spotify kholo"),
+        SavedWorkspace("⏭️ Next Song", "next song chalao"),
+        SavedWorkspace("⏸️ Music Pause", "music pause karo"),
+        // Tools & quick phone control
+        SavedWorkspace("📸 Screenshot", "screenshot lo"),
+        SavedWorkspace("🔦 Flashlight On", "flashlight on karo"),
+        SavedWorkspace("🔦 Flashlight Off", "flashlight off karo"),
+        SavedWorkspace("🔉 Volume Kam", "volume kam karo"),
+        SavedWorkspace("🔊 Volume Tez", "volume tez karo"),
+        SavedWorkspace("🔒 Phone Lock", "phone lock karo"),
+        SavedWorkspace("🌐 WiFi Panel", "wifi kholo"),
+        SavedWorkspace("📶 Bluetooth Settings", "bluetooth settings kholo"),
+        SavedWorkspace("🔋 Battery Settings", "battery settings kholo"),
+        SavedWorkspace("⚙️ Settings", "settings kholo"),
+        SavedWorkspace("🛍️ Play Store", "Play Store kholo"),
+        SavedWorkspace("🌍 Chrome", "Chrome kholo"),
+        SavedWorkspace("📧 Gmail", "Gmail kholo"),
+        SavedWorkspace("🗺️ Maps", "maps kholo"),
+        // Time
+        SavedWorkspace("⏰ Alarm 7 AM", "alarm lagao 7 baje"),
+        SavedWorkspace("⏳ 10 Min Timer", "10 minute ka timer lagao"),
+        // AI & lifestyle
+        SavedWorkspace("📅 Aaj Ka Plan", "aaj ka mera din ka plan bana do"),
+        SavedWorkspace("💗 Mood Theek Karo", "mujhe bura mood hai, kuch acha sunao aur mood theek karo"),
+        SavedWorkspace("😂 Funny Cats", "mujhe funny cats dikhao"),
+        SavedWorkspace("🎂 Birthday Wish", "mujhe kisi ke liye pyara birthday wish likh kar do")
+    )
+
     fun loadUsage(): UsageStats = UsageStats(
         userMessages = prefs.getInt(KEY_USAGE_USER, 0),
         assistantReplies = prefs.getInt(KEY_USAGE_ASSISTANT, 0),
@@ -135,13 +193,14 @@ class ConversationStore(context: Context) {
         private const val KEY_MESSAGES = "chat_messages"
         private const val KEY_MEMORIES = "personal_memories"
         private const val KEY_WORKSPACES = "saved_workspaces"
+        private const val KEY_WORKSPACES_SEEDED = "saved_workspaces_seeded_v1"
         private const val KEY_USAGE_USER = "usage_user_messages"
         private const val KEY_USAGE_ASSISTANT = "usage_assistant_replies"
         private const val KEY_USAGE_CHATS = "usage_chats_started"
         private const val KEY_USAGE_ACTIONS = "usage_actions_performed"
         private const val MAX_MESSAGES = 60
         private const val MAX_MEMORIES = 40
-        private const val MAX_WORKSPACES = 30
+        private const val MAX_WORKSPACES = 60
 
         @Volatile
         private var INSTANCE: ConversationStore? = null

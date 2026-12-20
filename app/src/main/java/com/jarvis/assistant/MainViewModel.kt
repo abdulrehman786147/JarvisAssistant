@@ -131,6 +131,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         refreshAccessibilityStatus()
         maybeAutoStartService()
+        conversationStore.ensureDefaultWorkspaces()
         loadConversation()
         refreshMemoryState()
     }

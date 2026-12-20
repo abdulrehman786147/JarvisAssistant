@@ -578,7 +578,7 @@ fun WorkspacesScreen(
             ) { Text("Save Workspace") }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Save your repeated commands here — tap \"Run in Chat\" and Jarvis turant use kar legi.",
+                text = "Har qism ke ready-made workspaces Jarvis ne pehle se add kar diye hain — apne naye bhi add kar sakte ho. \"Run in Chat\" dabao aur Jarvis turant use kar legi.",
                 color = Color(0xFF93A4BE),
                 fontSize = 12.sp
             )
