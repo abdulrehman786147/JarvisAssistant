@@ -1,0 +1,111 @@
+package com.jarvis.assistant.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Stores API configuration securely using EncryptedSharedPreferences.
+ * The API key is never logged or exported in plain text.
+ */
+class SettingsStore(context: Context) {
+
+    private val masterKey = MasterKey.Builder(context)
+        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+        .build()
+
+    private val prefs: SharedPreferences = EncryptedSharedPreferences.create(
+        context,
+        "jarvis_secure_prefs",
+        masterKey,
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+    )
+
+    private val _settings = MutableStateFlow(read())
+    val settings: StateFlow<JarvisSettings> = _settings.asStateFlow()
+
+    fun read(): JarvisSettings {
+        return JarvisSettings(
+            apiKey = prefs.getString(KEY_API_KEY, "") ?: "",
+            baseUrl = prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL) ?: DEFAULT_BASE_URL,
+            modelName = prefs.getString(KEY_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL,
+            language = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
+            autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
+            autoStartService = prefs.getBoolean(KEY_AUTO_START, false)
+        )
+    }
+
+    fun save(settings: JarvisSettings) {
+        prefs.edit()
+            .putString(KEY_API_KEY, settings.apiKey.trim())
+            .putString(KEY_BASE_URL, settings.baseUrl.trim().trimEnd('/'))
+            .putString(KEY_MODEL, settings.modelName.trim())
+            .putString(KEY_LANGUAGE, settings.language)
+            .putBoolean(KEY_AUTO_SPEAK, settings.autoSpeak)
+            .putBoolean(KEY_AUTO_START, settings.autoStartService)
+            .apply()
+        _settings.value = settings.copy(
+            apiKey = settings.apiKey.trim(),
+            baseUrl = settings.baseUrl.trim().trimEnd('/'),
+            modelName = settings.modelName.trim()
+        )
+    }
+
+    fun updateLanguage(language: String) {
+        save(read().copy(language = language))
+    }
+
+    companion object {
+        private const val KEY_API_KEY = "api_key"
+        private const val KEY_BASE_URL = "base_url"
+        private const val KEY_MODEL = "model_name"
+        private const val KEY_LANGUAGE = "language"
+        private const val KEY_AUTO_SPEAK = "auto_speak"
+        private const val KEY_AUTO_START = "auto_start"
+
+        const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
+        const val DEFAULT_MODEL = "gemini-1.5-flash"
+
+        @Volatile
+        private var INSTANCE: SettingsStore? = null
+
+        fun getInstance(context: Context): SettingsStore {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: SettingsStore(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+    }
+}
+
+data class JarvisSettings(
+    val apiKey: String = "",
+    val baseUrl: String = SettingsStore.DEFAULT_BASE_URL,
+    val modelName: String = SettingsStore.DEFAULT_MODEL,
+    val language: String = "auto", // auto, ur, en, hi, ar
+    val autoSpeak: Boolean = true,
+    val autoStartService: Boolean = false
+) {
+    fun isConfigured(): Boolean = apiKey.isNotBlank() && baseUrl.isNotBlank() && modelName.isNotBlank()
+
+    fun languageDisplayName(): String = when (language) {
+        "ur" -> "Urdu"
+        "en" -> "English"
+        "hi" -> "Hindi"
+        "ar" -> "Arabic"
+        "auto" -> "Auto (detect)"
+        else -> language
+    }
+
+    fun bcp47Tag(): String = when (language) {
+        "ur" -> "ur-PK"
+        "en" -> "en-US"
+        "hi" -> "hi-IN"
+        "ar" -> "ar-SA"
+        else -> "" // auto
+    }
+}

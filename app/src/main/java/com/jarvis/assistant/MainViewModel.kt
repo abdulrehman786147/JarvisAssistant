@@ -1,0 +1,330 @@
+package com.jarvis.assistant
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.jarvis.assistant.accessibility.ActionResult
+import com.jarvis.assistant.accessibility.JarvisAccessibilityService
+import com.jarvis.assistant.ai.JarvisAction
+import com.jarvis.assistant.ai.LlmClient
+import com.jarvis.assistant.ai.LlmResult
+import com.jarvis.assistant.data.ChatMessage
+import com.jarvis.assistant.data.ChatRole
+import com.jarvis.assistant.data.JarvisSettings
+import com.jarvis.assistant.data.SettingsStore
+import com.jarvis.assistant.voice.ListenState
+import com.jarvis.assistant.voice.VoiceManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class UiState(
+    val settings: JarvisSettings = JarvisSettings(),
+    val messages: List<ChatMessage> = emptyList(),
+    val inputText: String = "",
+    val listenState: ListenState = ListenState.IDLE,
+    val partialSpeech: String = "",
+    val statusMessage: String = "Ready",
+    val micPermissionGranted: Boolean = false,
+    val isTestingConnection: Boolean = false,
+    val testResult: String? = null,
+    val isProcessing: Boolean = false,
+    val accessibilityEnabled: Boolean = false
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app: Application = application
+    private val settingsStore = SettingsStore.getInstance(application)
+    private val llmClient = LlmClient()
+    private val voiceManager = VoiceManager(application)
+
+    private val _uiState = MutableStateFlow(UiState(settings = settingsStore.read()))
+    val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            settingsStore.settings.collect { s ->
+                _uiState.update { it.copy(settings = s) }
+            }
+        }
+
+        voiceManager.onStateChanged = { state ->
+            _uiState.update {
+                it.copy(
+                    listenState = state,
+                    statusMessage = when (state) {
+                        ListenState.IDLE -> "Ready"
+                        ListenState.LISTENING -> "Listening..."
+                        ListenState.THINKING -> "Thinking..."
+                        ListenState.SPEAKING -> "Speaking..."
+                        ListenState.ERROR -> it.statusMessage
+                    }
+                )
+            }
+        }
+        voiceManager.onPartialResult = { partial ->
+            _uiState.update { it.copy(partialSpeech = partial) }
+        }
+        voiceManager.onFinalResult = { text ->
+            _uiState.update { it.copy(partialSpeech = "", inputText = text) }
+            sendUserMessage(text)
+        }
+        voiceManager.onError = { err ->
+            _uiState.update {
+                it.copy(
+                    statusMessage = err,
+                    listenState = if (it.listenState == ListenState.SPEAKING) ListenState.IDLE else ListenState.ERROR
+                )
+            }
+        }
+
+        refreshAccessibilityStatus()
+        maybeAutoStartService()
+        addSystemGreeting()
+    }
+
+    private fun addSystemGreeting() {
+        val s = settingsStore.read()
+        val configured = s.isConfigured()
+        val msg = if (configured) {
+            "Hi, I'm Jarvis. Tap the mic or type a command. I can chat in multiple languages and control safe phone actions."
+        } else {
+            "Hi, I'm Jarvis. Set your API key in Settings first (Gemini or OpenAI-compatible), then tap Test Connection."
+        }
+        _uiState.update { it.copy(messages = listOf(ChatMessage(role = ChatRole.ASSISTANT, text = msg))) }
+    }
+
+    private fun maybeAutoStartService() {
+        val s = settingsStore.read()
+        if (s.autoStartService) {
+            JarvisService.start(app)
+        }
+    }
+
+    fun refreshAccessibilityStatus() {
+        _uiState.update { it.copy(accessibilityEnabled = JarvisAccessibilityService.isEnabled()) }
+    }
+
+    fun onMicPermissionResult(granted: Boolean) {
+        _uiState.update { it.copy(micPermissionGranted = granted) }
+        if (!granted) {
+            _uiState.update { it.copy(statusMessage = "Microphone permission is required for voice input.") }
+        }
+    }
+
+    fun onInputChanged(text: String) {
+        _uiState.update { it.copy(inputText = text) }
+    }
+
+    fun setLanguage(language: String) {
+        settingsStore.updateLanguage(language)
+        _uiState.update { it.copy(statusMessage = "Language set to ${languageLabel(language)}") }
+    }
+
+    fun saveSettings(settings: JarvisSettings) {
+        settingsStore.save(settings)
+        _uiState.update { it.copy(settings = settings, testResult = null, statusMessage = "Settings saved.") }
+        if (settings.autoStartService) {
+            JarvisService.start(app)
+        }
+    }
+
+    fun testConnection(settings: JarvisSettings) {
+        // Save first so the test uses the latest values
+        settingsStore.save(settings)
+        _uiState.update { it.copy(isTestingConnection = true, testResult = null, statusMessage = "Testing connection...") }
+        viewModelScope.launch {
+            when (val result = llmClient.testConnection(settings)) {
+                is LlmResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isTestingConnection = false,
+                            testResult = "✅ Connection OK. Model replied: ${result.action.reply}",
+                            statusMessage = "Connection OK"
+                        )
+                    }
+                }
+                is LlmResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isTestingConnection = false,
+                            testResult = "❌ ${result.message}",
+                            statusMessage = "Connection failed"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun startListening() {
+        val state = _uiState.value
+        if (!state.micPermissionGranted) {
+            _uiState.update { it.copy(statusMessage = "Microphone permission not granted.") }
+            return
+        }
+        _uiState.update { it.copy(partialSpeech = "", listenState = ListenState.LISTENING, statusMessage = "Listening...") }
+        voiceManager.startListening(state.settings.language)
+    }
+
+    fun stopListening() {
+        voiceManager.stopListening()
+        _uiState.update { it.copy(listenState = ListenState.IDLE, statusMessage = "Ready") }
+    }
+
+    fun stopSpeaking() {
+        voiceManager.stopSpeaking()
+    }
+
+    fun sendCurrentInput() {
+        val text = _uiState.value.inputText.trim()
+        if (text.isBlank()) return
+        _uiState.update { it.copy(inputText = "") }
+        sendUserMessage(text)
+    }
+
+    fun sendQuickCommand(text: String) {
+        _uiState.update { it.copy(inputText = "") }
+        sendUserMessage(text)
+    }
+
+    private fun sendUserMessage(text: String) {
+        val settings = settingsStore.read()
+        val userMsg = ChatMessage(role = ChatRole.USER, text = text)
+        _uiState.update {
+            it.copy(
+                messages = it.messages + userMsg,
+                isProcessing = true,
+                listenState = ListenState.THINKING,
+                statusMessage = "Thinking..."
+            )
+        }
+
+        if (!settings.isConfigured()) {
+            val err = "API key is missing. Open Settings, paste your API key, set base URL/model, then tap Test Connection."
+            appendAssistant(err, speak = false)
+            _uiState.update { it.copy(isProcessing = false, listenState = ListenState.ERROR, statusMessage = err) }
+            return
+        }
+
+        viewModelScope.launch {
+            val history = _uiState.value.messages
+            when (val result = llmClient.send(settings, history, text)) {
+                is LlmResult.Success -> handleAction(result.action)
+                is LlmResult.Error -> {
+                    appendAssistant("Error: ${result.message}", speak = false)
+                    _uiState.update { it.copy(isProcessing = false, listenState = ListenState.ERROR, statusMessage = result.message) }
+                }
+            }
+        }
+    }
+
+    private fun handleAction(action: JarvisAction) {
+        val settings = settingsStore.read()
+        val replyText = action.reply.ifBlank { "Done." }
+        val actionName = action.action.lowercase()
+
+        // Execute device action if needed
+        val actionResult: ActionResult? = when (actionName) {
+            "open_app", "click_text", "scroll", "back", "home", "read_screen" -> {
+                executeDeviceAction(actionName, action.target)
+            }
+            else -> null
+        }
+
+        val finalReply = when {
+            actionName == "read_screen" && actionResult != null && actionResult.success -> {
+                // Feed screen text back to LLM for a natural summary? For simplicity, summarize locally by asking LLM next time.
+                // We include the screen content in the reply so the user sees it and TTS reads a short version.
+                val screenText = actionResult.message
+                val short = if (screenText.length > 500) screenText.take(500) + "..." else screenText
+                if (replyText.contains("read", ignoreCase = true) || replyText.contains("screen", ignoreCase = true) || replyText.length < 20) {
+                    "Screen text: $short"
+                } else {
+                    replyText + "\n\nScreen text: $short"
+                }
+            }
+            actionResult != null && !actionResult.success -> {
+                "$replyText\n\n(Action failed: ${actionResult.message})"
+            }
+            actionResult != null && actionResult.success -> {
+                replyText
+            }
+            else -> replyText
+        }
+
+        val actionSummary = if (actionResult != null) {
+            "${actionName}(${action.target ?: ""}) -> ${if (actionResult.success) "ok" else "failed"}"
+        } else null
+
+        appendAssistant(finalReply, speak = settings.autoSpeak, actionSummary = actionSummary, language = action.language)
+
+        _uiState.update { it.copy(isProcessing = false) }
+
+        if (settings.autoSpeak) {
+            val speakLang = action.language?.let { bcpToShort(it) } ?: settings.language
+            voiceManager.speak(finalReply, speakLang)
+        } else {
+            _uiState.update { it.copy(listenState = ListenState.IDLE, statusMessage = "Ready") }
+        }
+    }
+
+    private fun executeDeviceAction(action: String, target: String?): ActionResult {
+        refreshAccessibilityStatus()
+        val service = JarvisAccessibilityService.instance
+        if (service == null) {
+            return ActionResult(
+                false,
+                "Accessibility service is not enabled. Open Settings and enable 'Jarvis Assistant' in Accessibility."
+            )
+        }
+        return try {
+            service.performAction(action, target)
+        } catch (e: Exception) {
+            ActionResult(false, "Action error: ${e.message}")
+        }
+    }
+
+    private fun appendAssistant(text: String, speak: Boolean, actionSummary: String? = null, language: String? = null) {
+        val msg = ChatMessage(role = ChatRole.ASSISTANT, text = text, actionSummary = actionSummary)
+        _uiState.update { it.copy(messages = it.messages + msg) }
+    }
+
+    private fun bcpToShort(tag: String): String {
+        val t = tag.lowercase()
+        return when {
+            t.startsWith("ur") -> "ur"
+            t.startsWith("en") -> "en"
+            t.startsWith("hi") -> "hi"
+            t.startsWith("ar") -> "ar"
+            else -> "auto"
+        }
+    }
+
+    private fun languageLabel(code: String): String = when (code) {
+        "ur" -> "Urdu"
+        "en" -> "English"
+        "hi" -> "Hindi"
+        "ar" -> "Arabic"
+        "auto" -> "Auto (detect)"
+        else -> code
+    }
+
+    fun startService() {
+        JarvisService.start(app)
+        _uiState.update { it.copy(statusMessage = "Jarvis background service started.") }
+    }
+
+    fun stopService() {
+        JarvisService.stop(app)
+        _uiState.update { it.copy(statusMessage = "Jarvis background service stopped.") }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        voiceManager.shutdown()
+    }
+}

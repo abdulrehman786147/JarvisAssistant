@@ -1,0 +1,328 @@
+package com.jarvis.assistant.ui.screens
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.jarvis.assistant.MainViewModel
+import com.jarvis.assistant.R
+import com.jarvis.assistant.accessibility.JarvisAccessibilityService
+import com.jarvis.assistant.data.JarvisSettings
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    viewModel: MainViewModel,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsState()
+    val settings = uiState.settings
+
+    var apiKey by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
+    var baseUrl by remember(settings.baseUrl) { mutableStateOf(settings.baseUrl) }
+    var modelName by remember(settings.modelName) { mutableStateOf(settings.modelName) }
+    var showKey by remember { mutableStateOf(false) }
+    var languageExpanded by remember { mutableStateOf(false) }
+    var autoSpeak by remember(settings.autoSpeak) { mutableStateOf(settings.autoSpeak) }
+    var autoStart by remember(settings.autoStartService) { mutableStateOf(settings.autoStartService) }
+
+    val scrollState = rememberScrollState()
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(scrollState)
+            .padding(16.dp)
+    ) {
+        Text("Settings", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // API key section
+        SectionCard(title = "AI Provider") {
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                label = { Text("API Key") },
+                placeholder = { Text("AIza... or sk-...") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    androidx.compose.material3.TextButton(onClick = { showKey = !showKey }) {
+                        Text(if (showKey) "Hide" else "Show")
+                    }
+                },
+                supportingText = { Text("Stored encrypted on device (EncryptedSharedPreferences). Never logged or uploaded.") }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = baseUrl,
+                onValueChange = { baseUrl = it },
+                label = { Text("Base URL") },
+                placeholder = { Text("https://generativelanguage.googleapis.com") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = modelName,
+                onValueChange = { modelName = it },
+                label = { Text("Model Name") },
+                placeholder = { Text("gemini-1.5-flash") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "Examples:\n• Gemini: base URL https://generativelanguage.googleapis.com, model gemini-1.5-flash, key = your Google AI key\n• OpenAI-compatible: base URL https://api.openai.com/v1, model gpt-4o-mini, key = sk-...",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row {
+                Button(
+                    onClick = {
+                        val draft = JarvisSettings(
+                            apiKey = apiKey,
+                            baseUrl = baseUrl,
+                            modelName = modelName,
+                            language = settings.language,
+                            autoSpeak = autoSpeak,
+                            autoStartService = autoStart
+                        )
+                        viewModel.saveSettings(draft)
+                        Toast.makeText(context, "Settings saved", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Save") }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Button(
+                    onClick = {
+                        if (apiKey.isBlank()) {
+                            Toast.makeText(context, "API key is empty. Paste a key first.", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        if (baseUrl.isBlank()) {
+                            Toast.makeText(context, "Base URL is empty.", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        if (modelName.isBlank()) {
+                            Toast.makeText(context, "Model name is empty.", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        val draft = JarvisSettings(
+                            apiKey = apiKey,
+                            baseUrl = baseUrl,
+                            modelName = modelName,
+                            language = settings.language,
+                            autoSpeak = autoSpeak,
+                            autoStartService = autoStart
+                        )
+                        viewModel.testConnection(draft)
+                    },
+                    modifier = Modifier.weight(1f),
+                    enabled = !uiState.isTestingConnection
+                ) {
+                    Text(if (uiState.isTestingConnection) "Testing..." else "Test Connection")
+                }
+            }
+
+            uiState.testResult?.let { result ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (result.startsWith("✅")) Color(0xFF123A22) else Color(0xFF3A1F1F)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = result,
+                        color = if (result.startsWith("✅")) Color(0xFFB9F6CA) else Color(0xFFFFB4B4),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Language section
+        SectionCard(title = "Voice & Language") {
+            ExposedDropdownMenuBox(
+                expanded = languageExpanded,
+                onExpandedChange = { languageExpanded = !languageExpanded }
+            ) {
+                OutlinedTextField(
+                    value = settings.languageDisplayName(),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Response Language") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = languageExpanded) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                )
+                ExposedDropdownMenu(
+                    expanded = languageExpanded,
+                    onDismissRequest = { languageExpanded = false }
+                ) {
+                    listOf(
+                        "auto" to "Auto (detect user's language)",
+                        "ur" to "Urdu",
+                        "en" to "English",
+                        "hi" to "Hindi",
+                        "ar" to "Arabic"
+                    ).forEach { (code, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                viewModel.setLanguage(code)
+                                languageExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Speech-to-Text and Text-to-Speech follow this language. If a device voice pack is missing, Jarvis falls back to the device default and shows a message. Install voice packs in Android Settings → Languages & input → Text-to-speech output.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = autoSpeak, onCheckedChange = {
+                    autoSpeak = it
+                    viewModel.saveSettings(settings.copy(autoSpeak = it))
+                })
+                Text("Automatically speak replies")
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = autoStart, onCheckedChange = {
+                    autoStart = it
+                    viewModel.saveSettings(settings.copy(autoStartService = it))
+                    if (it) viewModel.startService() else viewModel.stopService()
+                })
+                Text("Start background service on app launch")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Permissions section
+        SectionCard(title = "Permissions & Background") {
+            Text(
+                text = "Accessibility status: ${if (uiState.accessibilityEnabled) "ENABLED" else "DISABLED"}",
+                color = if (uiState.accessibilityEnabled) Color(0xFF8BC34A) else Color(0xFFFF8A80),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = { JarvisAccessibilityService.openAccessibilitySettings(context) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Open Accessibility Settings") }
+
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = { JarvisAccessibilityService.openOverlaySettings(context) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Open Overlay Permission Settings") }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Floating bubble: Not enabled by default. To add one, implement a floating overlay using SYSTEM_ALERT_WINDOW on top of this service. Enable overlay permission only if you use the bubble.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Row {
+                Button(onClick = { viewModel.startService() }, modifier = Modifier.weight(1f)) { Text("Start Service") }
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(onClick = { viewModel.stopService() }, modifier = Modifier.weight(1f)) { Text("Stop Service") }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Safety section
+        SectionCard(title = "Safety Note") {
+            Text(
+                text = "AccessibilityService is for UI automation and accessibility only. It is NOT for real-time competitive gaming, macros, or anti-cheat bypass. Use it for user-requested tasks like launching Free Fire, reading the screen, or tapping a labeled button. You can open Free Fire with: com.dts.freefireth or Free Fire MAX with com.dts.freefiremax.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.height(12.dp))
+            content()
+        }
+    }
+}

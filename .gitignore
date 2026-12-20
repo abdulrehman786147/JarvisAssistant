@@ -1,0 +1,25 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+app/build/
+*.log
+
+# Local machine only
+local.properties
+
+# IDE
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing secrets — never commit these
+*.jks
+*.keystore
+keystore.properties
+
+# OS / leftovers
+.DS_Store
+Thumbs.db
+gradle/wrapper/gradle-wrapper.jar.broken

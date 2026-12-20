@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="accessibility_service_label">Jarvis Assistant</string>
+    <string name="accessibility_service_description">Jarvis uses Accessibility to read visible text and perform safe UI actions you request (open apps, tap a labeled button, scroll, back, home). It is for accessibility and personal automation only — not for real-time competitive gaming automation or anti-cheat bypass.</string>
+</resources>
