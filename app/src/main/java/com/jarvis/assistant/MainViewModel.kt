@@ -2,6 +2,7 @@ package com.jarvis.assistant
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,6 +25,7 @@ import com.jarvis.assistant.data.UsageStats
 import com.jarvis.assistant.data.Voices
 import com.jarvis.assistant.voice.ListenState
 import com.jarvis.assistant.voice.VoiceManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +33,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 data class UiState(
     val settings: JarvisSettings = JarvisSettings(),
@@ -53,7 +57,17 @@ data class UiState(
     val detectedModels: List<String> = emptyList(),
     val workspaces: List<SavedWorkspace> = emptyList(),
     val memories: List<String> = emptyList(),
-    val usage: UsageStats = UsageStats()
+    val usage: UsageStats = UsageStats(),
+    // Camera / live vision
+    val visionImage: Bitmap? = null,
+    val visionQuestion: String = "",
+    val visionReply: String? = null,
+    val visionLoading: Boolean = false,
+    val visionError: String? = null,
+    // AI Code Studio
+    val codeStudioCode: String = "",
+    val codeStudioLoading: Boolean = false,
+    val codeStudioError: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -71,10 +85,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             settingsStore.settings.collect { s ->
+                val prev = _uiState.value.settings
                 JarvisAccessibilityService.screenWatchEnabled = s.autoScreenAware
                 _uiState.update { st ->
                     val ctx = if (s.autoScreenAware) st.screenContext else ""
                     st.copy(settings = s, screenContext = ctx)
+                }
+                if (s.wakeWordEnabled != prev.wakeWordEnabled ||
+                    (s.wakeWordEnabled && s.language != prev.language)
+                ) {
+                    syncWakeMode()
                 }
             }
         }
@@ -111,6 +131,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         else -> ListenState.ERROR
                     }
                 )
+            }
+        }
+        voiceManager.onWakeWord = {
+            val st = _uiState.value
+            if (!st.micActive && st.micPermissionGranted) {
+                _uiState.update { it.copy(statusMessage = "\"Hey Jarvis\" suna — sun rahi hoon...") }
+                startListening()
             }
         }
 
@@ -236,6 +263,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setWakeWordEnabled(enabled: Boolean) {
+        val updated = settingsStore.read().copy(wakeWordEnabled = enabled)
+        settingsStore.save(updated)
+        _uiState.update {
+            it.copy(
+                settings = updated,
+                statusMessage = if (enabled) "\"Hey Jarvis\" wake word ON" else "Wake word OFF"
+            )
+        }
+        syncWakeMode()
+    }
+
+    private fun syncWakeMode() {
+        val st = _uiState.value
+        if (!st.settings.wakeWordEnabled) {
+            voiceManager.stopWakeMode()
+        } else if (st.micPermissionGranted && !st.micActive) {
+            voiceManager.startWakeMode(st.settings.language)
+        }
+    }
+
     fun setMood(moodKey: String) {
         settingsStore.save(settingsStore.read().copy(mood = moodKey))
         _uiState.update { it.copy(statusMessage = "Mood: $moodKey") }
@@ -301,6 +349,115 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sendUserMessage(ws.prompt)
     }
 
+    fun analyzeImage(bitmap: Bitmap, question: String) {
+        val settings = settingsStore.read()
+        if (!settings.isConfigured()) {
+            _uiState.update {
+                it.copy(visionError = "API key missing. Open Settings and paste your API key first.")
+            }
+            return
+        }
+        val q = question.trim()
+        _uiState.update {
+            it.copy(
+                visionImage = bitmap,
+                visionQuestion = q,
+                visionReply = null,
+                visionError = null,
+                visionLoading = true,
+                isProcessing = true
+            )
+        }
+        if (_uiState.value.micActive) voiceManager.pauseRecognition()
+        viewModelScope.launch {
+            val base64 = withContext(Dispatchers.Default) { bitmapToBase64Jpeg(bitmap) }
+            val memories = if (settings.memoryEnabled) conversationStore.loadMemories() else emptyList()
+            when (val result = llmClient.analyzeImage(settings, base64, q, memories)) {
+                is LlmResult.Success -> {
+                    applyModelSwitch(settings, result.modelUsed)
+                    val reply = result.action.reply.ifBlank { "Yeh photo dekh kar mujhe yeh laga." }
+                    conversationStore.incrementUserMessages()
+                    val userMsg = ChatMessage(
+                        role = ChatRole.USER,
+                        text = if (q.isBlank()) "📷 Photo dekho" else "📷 $q"
+                    )
+                    _uiState.update {
+                        it.copy(
+                            visionLoading = false,
+                            visionReply = reply,
+                            visionError = null,
+                            messages = it.messages + userMsg
+                        )
+                    }
+                    persistMessages()
+                    appendAssistant(reply, speak = settings.autoSpeak, actionSummary = "vision -> ok", language = settings.language)
+                    speakOrListen(settings, reply, settings.language)
+                }
+                is LlmResult.Error -> {
+                    _uiState.update {
+                        it.copy(visionLoading = false, visionError = result.message)
+                    }
+                    resumeOrError(result.message)
+                }
+            }
+        }
+    }
+
+    fun clearVision() {
+        _uiState.update {
+            it.copy(visionImage = null, visionQuestion = "", visionReply = null, visionError = null)
+        }
+    }
+
+    fun generateCode(prompt: String) {
+        val p = prompt.trim()
+        if (p.isBlank()) return
+        val settings = settingsStore.read()
+        if (!settings.isConfigured()) {
+            _uiState.update {
+                it.copy(codeStudioError = "API key missing. Open Settings and paste your API key first.")
+            }
+            return
+        }
+        _uiState.update { it.copy(codeStudioLoading = true, codeStudioError = null) }
+        viewModelScope.launch {
+            when (val result = llmClient.generateHtml(settings, p)) {
+                is LlmResult.Success -> {
+                    applyModelSwitch(settings, result.modelUsed)
+                    _uiState.update {
+                        it.copy(
+                            codeStudioLoading = false,
+                            codeStudioCode = result.action.reply,
+                            codeStudioError = null
+                        )
+                    }
+                    _uiState.update { it.copy(statusMessage = "Code tayyar hai ✨") }
+                }
+                is LlmResult.Error -> {
+                    _uiState.update {
+                        it.copy(codeStudioLoading = false, codeStudioError = result.message)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun bitmapToBase64Jpeg(bitmap: Bitmap): String {
+        val maxDim = 768
+        val scaled = if (bitmap.width > maxDim || bitmap.height > maxDim) {
+            val ratio = maxDim.toFloat() / maxOf(bitmap.width, bitmap.height)
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                (bitmap.height * ratio).toInt().coerceAtLeast(1),
+                true
+            )
+        } else bitmap
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+    }
+
     fun resetUsageStats() {
         conversationStore.resetUsage()
         refreshMemoryState()
@@ -333,6 +490,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(micPermissionGranted = granted) }
         if (!granted) {
             _uiState.update { it.copy(statusMessage = "Microphone permission is required for voice input.") }
+        } else {
+            syncWakeMode()
         }
     }
 
@@ -488,6 +647,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 statusMessage = if (it.listenState == ListenState.SPEAKING) "Bol rahi hoon..." else "Ready"
             )
         }
+        syncWakeMode()
     }
 
     fun stopSpeaking() {
@@ -792,12 +952,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else null
 
         appendAssistant(finalReply, speak = settings.autoSpeak, actionSummary = actionSummary, language = action.language)
+        speakOrListen(settings, finalReply, action.language)
+    }
 
+    private fun speakOrListen(settings: JarvisSettings, text: String, language: String?) {
         if (settings.autoSpeak) {
             _uiState.update { it.copy(isProcessing = false) }
-            val speakLang = action.language?.let { bcpToShort(it) } ?: settings.language
+            val speakLang = if (language.isNullOrBlank()) settings.language else bcpToShort(language)
             voiceManager.speak(
-                finalReply,
+                text,
                 speakLang,
                 settings.voicePitch,
                 settings.voiceRate,

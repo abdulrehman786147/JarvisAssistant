@@ -47,6 +47,7 @@ class SettingsStore(context: Context) {
             mood = prefs.getString(KEY_MOOD, "girlfriend") ?: "girlfriend",
             voicePreset = prefs.getString(KEY_VOICE_PRESET, "sweet") ?: "sweet",
             autoScreenAware = prefs.getBoolean(KEY_AUTO_SCREEN, true),
+            wakeWordEnabled = prefs.getBoolean(KEY_WAKE_WORD, false),
             availableModels = (prefs.getString(KEY_AVAILABLE_MODELS, "") ?: "")
                 .split("\n")
                 .map { it.trim() }
@@ -72,6 +73,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_MOOD, settings.mood)
             .putString(KEY_VOICE_PRESET, settings.voicePreset)
             .putBoolean(KEY_AUTO_SCREEN, settings.autoScreenAware)
+            .putBoolean(KEY_WAKE_WORD, settings.wakeWordEnabled)
             .putString(KEY_AVAILABLE_MODELS, settings.availableModels.joinToString("\n"))
             .apply()
         _settings.value = settings.copy(
@@ -102,6 +104,7 @@ class SettingsStore(context: Context) {
         private const val KEY_MOOD = "mood"
         private const val KEY_VOICE_PRESET = "voice_preset"
         private const val KEY_AUTO_SCREEN = "auto_screen_aware"
+        private const val KEY_WAKE_WORD = "wake_word_enabled"
         private const val KEY_AVAILABLE_MODELS = "available_models"
 
         const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
@@ -137,6 +140,8 @@ data class JarvisSettings(
     val voicePreset: String = "sweet",
     // When ON, Jarvis automatically observes visible screen text while running
     val autoScreenAware: Boolean = true,
+    // When ON, Jarvis listens for the wake word "Hey Jarvis" while idle
+    val wakeWordEnabled: Boolean = false,
     // Ordered list of models available for this API key.
     // Used to auto-switch to the next model when the current one is rate-limited/overloaded.
     val availableModels: List<String> = emptyList()

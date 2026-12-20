@@ -881,6 +881,30 @@ fun IntegrationsScreen(
 
         Spacer(Modifier.height(16.dp))
 
+        JarvisSectionCard("Wake Word — \"Hey Jarvis\"") {
+            SwitchRow(
+                title = "Hands-free wake word",
+                subtitle = "Jab mic off ho, tab bhi \"Hey Jarvis\" bolne par Jarvis khud sunna shuru kar degi.",
+                checked = settings.wakeWordEnabled,
+                onCheckedChange = { viewModel.setWakeWordEnabled(it) }
+            )
+            Spacer(Modifier.height(8.dp))
+            InfoLine(
+                "Status",
+                if (settings.wakeWordEnabled) "ON — \"Hey Jarvis\" ka intezar" else "OFF",
+                if (settings.wakeWordEnabled) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Mic permission zaroori hai. Jab continuous mic khud ON ho to wake word ki zaroorat nahi — wo already sun rahi hoti hai.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
         JarvisSectionCard("Live Screen Awareness") {
             SwitchRow(
                 title = "Automatic screen seeing",

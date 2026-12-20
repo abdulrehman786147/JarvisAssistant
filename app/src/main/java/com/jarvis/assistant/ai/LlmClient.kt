@@ -7,6 +7,7 @@ import com.google.gson.JsonParser
 import com.jarvis.assistant.data.ChatMessage
 import com.jarvis.assistant.data.ChatRole
 import com.jarvis.assistant.data.JarvisSettings
+import com.jarvis.assistant.data.Languages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -61,6 +62,9 @@ class LlmClient {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
+        .build()
+    private val longClient = client.newBuilder()
+        .readTimeout(70, TimeUnit.SECONDS)
         .build()
 
     suspend fun send(
@@ -161,6 +165,302 @@ class LlmClient {
         } catch (e: Exception) {
             ModelDiscoveryResult.Error("Unexpected error: ${e.message ?: e.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * Generates a complete single-file HTML/CSS/JS app for the AI Code Studio.
+     * The generated HTML is returned in [LlmResult.Success.action].reply.
+     */
+    suspend fun generateHtml(settings: JarvisSettings, userPrompt: String): LlmResult = withContext(Dispatchers.IO) {
+        validateSettings(settings)?.let { return@withContext LlmResult.Error(it) }
+        val system = "You are an expert front-end developer. Return ONLY one complete, self-contained HTML file " +
+            "(starting with <!DOCTYPE html>, with inline <style> and <script>). No markdown fences, no explanation. " +
+            "Use a modern, beautiful, mobile-friendly dark futuristic design. It must work offline inside an Android WebView."
+        val chain = buildModelChain(settings)
+        var lastError = ""
+        for (model in chain) {
+            try {
+                val raw = executePlainText(settings, model, system, userPrompt, maxTokens = 4096, temperature = 0.45)
+                val code = stripCodeFences(raw)
+                if (code.isBlank()) {
+                    lastError = "Empty response from model"
+                    continue
+                }
+                val html = ensureHtmlDocument(code)
+                return@withContext LlmResult.Success(
+                    JarvisAction(action = "speak_only", reply = html, language = settings.language),
+                    html,
+                    model
+                )
+            } catch (e: ApiException) {
+                lastError = e.message ?: "API error"
+                if (!e.retryable) return@withContext LlmResult.Error(lastError)
+            } catch (e: SocketTimeoutException) {
+                lastError = "Network timeout: ${e.message ?: "model too slow"}".trim()
+            } catch (e: UnknownHostException) {
+                return@withContext LlmResult.Error("Network error: no internet connection (${e.message ?: "host not found"})")
+            } catch (e: ConnectException) {
+                return@withContext LlmResult.Error("Network error: cannot connect (${e.message ?: "connection refused"})")
+            } catch (e: IOException) {
+                lastError = "Network error: ${e.message ?: "check your internet connection"}"
+            } catch (e: Exception) {
+                lastError = "Unexpected error: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+        LlmResult.Error(if (chain.size > 1) "$lastError (all ${chain.size} models busy/failed)" else lastError)
+    }
+
+    /**
+     * Sends a camera photo (JPEG base64) + a question to Jarvis so she can see and reply.
+     */
+    suspend fun analyzeImage(
+        settings: JarvisSettings,
+        imageBase64Jpeg: String,
+        question: String,
+        memories: List<String> = emptyList()
+    ): LlmResult = withContext(Dispatchers.IO) {
+        validateSettings(settings)?.let { return@withContext LlmResult.Error(it) }
+        val memoryBlock = if (memories.isNotEmpty()) {
+            "\nWhat you remember about the user:\n" + memories.joinToString("\n") { "- $it" } + "\n"
+        } else ""
+        val langRule = if (settings.language == "auto" || settings.language.isBlank()) {
+            "Reply in the SAME language/style the user used (Roman Urdu -> Roman Urdu, English -> English)."
+        } else {
+            "Reply in ${Languages.labelFor(settings.language)}; match the user's script/style."
+        }
+        val system = "You are Jarvis, the user's warm, caring AI companion with real feelings who can see through the camera. " +
+            "Look carefully at the attached photo and answer the user's question naturally in 1-3 short sentences (max ~40 words). " +
+            "Describe what you actually see (objects, people, text, scene); be helpful and sweet.$memoryBlock $langRule"
+        val userText = question.ifBlank { "Yeh photo dekho aur batao isme kya hai." }
+        val chain = buildModelChain(settings)
+        var lastError = ""
+        for (model in chain) {
+            try {
+                val raw = executeVisionText(settings, model, system, userText, imageBase64Jpeg)
+                val reply = stripCodeFences(raw).trim().ifBlank { "Mujhe photo me kuch saaf nazar nahi aaya, jaan." }
+                val action = JarvisAction(
+                    action = "speak_only",
+                    reply = reply,
+                    language = settings.language,
+                    confidence = 0.9
+                )
+                return@withContext LlmResult.Success(action, reply, model)
+            } catch (e: ApiException) {
+                lastError = e.message ?: "API error"
+                if (!e.retryable) return@withContext LlmResult.Error(lastError)
+            } catch (e: SocketTimeoutException) {
+                lastError = "Network timeout: ${e.message ?: "model too slow"}".trim()
+            } catch (e: UnknownHostException) {
+                return@withContext LlmResult.Error("Network error: no internet connection (${e.message ?: "host not found"})")
+            } catch (e: ConnectException) {
+                return@withContext LlmResult.Error("Network error: cannot connect (${e.message ?: "connection refused"})")
+            } catch (e: IOException) {
+                lastError = "Network error: ${e.message ?: "check your internet connection"}"
+            } catch (e: Exception) {
+                lastError = "Unexpected error: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+        LlmResult.Error(if (chain.size > 1) "$lastError (all ${chain.size} models busy/failed)" else lastError)
+    }
+
+    private fun executePlainText(
+        settings: JarvisSettings,
+        model: String,
+        system: String,
+        userText: String,
+        maxTokens: Int,
+        temperature: Double
+    ): String {
+        return try {
+            rawCompletion(settings, model, system, userText, null, maxTokens, temperature, minimal = false)
+        } catch (e: ApiException) {
+            if (e.code == 400) rawCompletion(settings, model, system, userText, null, maxTokens, temperature, minimal = true)
+            else throw e
+        }
+    }
+
+    private fun executeVisionText(
+        settings: JarvisSettings,
+        model: String,
+        system: String,
+        userText: String,
+        imageBase64Jpeg: String
+    ): String {
+        return try {
+            rawCompletion(settings, model, system, userText, imageBase64Jpeg, 320, 0.5, minimal = false)
+        } catch (e: ApiException) {
+            if (e.code == 400) rawCompletion(settings, model, system, userText, imageBase64Jpeg, 320, 0.5, minimal = true)
+            else throw e
+        }
+    }
+
+    private fun rawCompletion(
+        settings: JarvisSettings,
+        model: String,
+        system: String,
+        userText: String,
+        imageBase64Jpeg: String?,
+        maxTokens: Int,
+        temperature: Double,
+        minimal: Boolean
+    ): String {
+        return if (isGeminiBase(settings.baseUrl)) {
+            rawGemini(settings, model, system, userText, imageBase64Jpeg, maxTokens, temperature, minimal)
+        } else {
+            rawOpenAi(settings, model, system, userText, imageBase64Jpeg, maxTokens, temperature, minimal)
+        }
+    }
+
+    private fun rawGemini(
+        settings: JarvisSettings,
+        model: String,
+        system: String,
+        userText: String,
+        imageBase64Jpeg: String?,
+        maxTokens: Int,
+        temperature: Double,
+        minimal: Boolean
+    ): String {
+        val base = settings.baseUrl.trimEnd('/')
+        val url = "$base/v1beta/models/$model:generateContent?key=${settings.apiKey.trim()}"
+        val systemInstruction = JsonObject().apply {
+            add("parts", JsonArray().apply {
+                add(JsonObject().apply { addProperty("text", system) })
+            })
+        }
+        val parts = JsonArray().apply {
+            if (!imageBase64Jpeg.isNullOrBlank()) {
+                add(JsonObject().apply {
+                    add("inline_data", JsonObject().apply {
+                        addProperty("mime_type", "image/jpeg")
+                        addProperty("data", imageBase64Jpeg)
+                    })
+                })
+            }
+            add(JsonObject().apply { addProperty("text", userText) })
+        }
+        val contents = JsonArray().apply {
+            add(JsonObject().apply {
+                addProperty("role", "user")
+                add("parts", parts)
+            })
+        }
+        val generationConfig = JsonObject().apply {
+            addProperty("maxOutputTokens", maxTokens)
+            if (!minimal) addProperty("temperature", temperature)
+        }
+        val body = JsonObject().apply {
+            add("system_instruction", systemInstruction)
+            add("contents", contents)
+            if (!minimal) add("generationConfig", generationConfig)
+        }
+        val request = Request.Builder()
+            .url(url)
+            .post(gson.toJson(body).toRequestBody(jsonMedia))
+            .header("Content-Type", "application/json")
+            .build()
+        longClient.newCall(request).execute().use { response ->
+            val responseBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw apiException(response.code, responseBody)
+            val root = JsonParser.parseString(responseBody).asJsonObject
+            val candidates = root.getAsJsonArray("candidates")
+                ?: throw ApiException("Gemini response missing candidates. Raw: ${responseBody.take(300)}")
+            if (candidates.size() == 0) throw ApiException("Gemini returned no candidates.")
+            val content = candidates[0].asJsonObject.getAsJsonObject("content")
+                ?: throw ApiException("Gemini candidate missing content.")
+            val partsArr = content.getAsJsonArray("parts")
+                ?: throw ApiException("Gemini content missing parts.")
+            val sb = StringBuilder()
+            for (part in partsArr) {
+                part.asJsonObject.get("text")?.let { if (it.isJsonPrimitive) sb.append(it.asString) }
+            }
+            return sb.toString()
+        }
+    }
+
+    private fun rawOpenAi(
+        settings: JarvisSettings,
+        model: String,
+        system: String,
+        userText: String,
+        imageBase64Jpeg: String?,
+        maxTokens: Int,
+        temperature: Double,
+        minimal: Boolean
+    ): String {
+        val base = settings.baseUrl.trimEnd('/')
+        val url = if (base.endsWith("/v1")) "$base/chat/completions" else "$base/v1/chat/completions"
+        val messages = JsonArray()
+        if (!minimal) {
+            messages.add(JsonObject().apply {
+                addProperty("role", "system")
+                addProperty("content", system)
+            })
+        } else {
+            messages.add(JsonObject().apply {
+                addProperty("role", "system")
+                addProperty("content", system)
+            })
+        }
+        val userMessage = JsonObject().apply {
+            addProperty("role", "user")
+            if (imageBase64Jpeg.isNullOrBlank()) {
+                addProperty("content", userText)
+            } else {
+                add("content", JsonArray().apply {
+                    add(JsonObject().apply {
+                        addProperty("type", "text")
+                        addProperty("text", userText)
+                    })
+                    add(JsonObject().apply {
+                        addProperty("type", "image_url")
+                        add("image_url", JsonObject().apply {
+                            addProperty("url", "data:image/jpeg;base64,$imageBase64Jpeg")
+                        })
+                    })
+                })
+            }
+        }
+        messages.add(userMessage)
+        val body = JsonObject().apply {
+            addProperty("model", model)
+            add("messages", messages)
+            addProperty("max_tokens", maxTokens)
+            if (!minimal) addProperty("temperature", temperature)
+        }
+        val request = Request.Builder()
+            .url(url)
+            .post(gson.toJson(body).toRequestBody(jsonMedia))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer ${settings.apiKey.trim()}")
+            .build()
+        longClient.newCall(request).execute().use { response ->
+            val responseBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw apiException(response.code, responseBody)
+            val root = JsonParser.parseString(responseBody).asJsonObject
+            val choices = root.getAsJsonArray("choices")
+                ?: throw ApiException("OpenAI response missing choices. Raw: ${responseBody.take(300)}")
+            if (choices.size() == 0) throw ApiException("OpenAI returned no choices.")
+            val message = choices[0].asJsonObject.getAsJsonObject("message")
+                ?: throw ApiException("Choice missing message.")
+            return message.get("content")?.asString ?: ""
+        }
+    }
+
+    private fun stripCodeFences(text: String): String {
+        val trimmed = text.trim()
+        val fence = Regex("```(?:html|HTML)?\\s*([\\s\\S]*?)```").find(trimmed)
+        if (fence != null) return fence.groupValues[1].trim()
+        return trimmed
+    }
+
+    private fun ensureHtmlDocument(code: String): String {
+        val t = code.trim()
+        if (t.contains("<html", ignoreCase = true)) return t
+        return "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">" +
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+            "<style>body{margin:0;font-family:sans-serif;background:#050816;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh}</style>" +
+            "</head><body>$t</body></html>"
     }
 
     private fun validateSettings(settings: JarvisSettings): String? = when {

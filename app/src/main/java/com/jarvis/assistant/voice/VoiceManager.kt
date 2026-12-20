@@ -50,6 +50,13 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     private var ttsFinishRunnable: Runnable? = null
     @Volatile private var ignoreTtsDoneUntil = 0L
 
+    // Wake word ("Hey Jarvis") listening while the continuous mic is off.
+    @Volatile private var wakeWanted = false
+    @Volatile private var wakeLanguage: String? = null
+    private var wakeRecognizer: SpeechRecognizer? = null
+    private var wakeGeneration = 0
+    private var wakeRestartRunnable: Runnable? = null
+
     private val savedVolumes = HashMap<Int, Int>()
     private val voiceCache = HashMap<String, Voice>()
     private var restoreSoundsRunnable: Runnable? = null
@@ -59,6 +66,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     var onFinalResult: ((String) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
     var onTtsDone: (() -> Unit)? = null
+    var onWakeWord: (() -> Unit)? = null
 
     override fun onInit(status: Int) {
         ttsInitFinished = true
@@ -110,6 +118,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 resumeRecognition()
             } else {
                 onStateChanged?.invoke(ListenState.IDLE)
+                resumeWakeIfWanted()
             }
         }
     }
@@ -147,6 +156,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                         resumeRecognition()
                     } else {
                         onStateChanged?.invoke(ListenState.IDLE)
+                        resumeWakeIfWanted()
                     }
                 }
                 return
@@ -163,6 +173,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         // Don't let the recognizer hear Jarvis's own voice; UI mic stays active and
         // recognition auto-resumes after TTS completes.
         pauseRecognitionInternal()
+        pauseWakeInternal()
 
         val locale = resolveLocale(languageTag)
         var usedLocale = locale
@@ -205,6 +216,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             } else {
                 onStateChanged?.invoke(ListenState.IDLE)
                 onTtsDone?.invoke()
+                resumeWakeIfWanted()
             }
         }
         ttsFinishRunnable = runnable
@@ -292,6 +304,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         }
         continuousListening = true
         listeningLanguage = languageTag
+        pauseWakeInternal()
         cancelRestart()
         cancelSpeechResume()
         ttsFinishRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -327,6 +340,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
     private fun beginRecognition(languageTag: String?) {
         if (!continuousListening) return
+        pauseWakeInternal()
         cancelRestart()
         recognizerGeneration++
         val gen = recognizerGeneration
@@ -479,6 +493,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             onStateChanged?.invoke(ListenState.SPEAKING)
         } else {
             onStateChanged?.invoke(ListenState.IDLE)
+            resumeWakeIfWanted()
         }
     }
 
@@ -491,6 +506,152 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         cancelSpeechResume()
         recognizerGeneration++
         destroyRecognizerOnly()
+    }
+
+    // -----------------------------------------------------------------------
+    // Wake word ("Hey Jarvis") listening
+    // -----------------------------------------------------------------------
+
+    /**
+     * Starts a lightweight idle wake-word loop. It only reports when the user says
+     * "Jarvis" (or "Hey Jarvis") and stays silent otherwise; it is paused while the
+     * continuous mic or Jarvis's voice is active.
+     */
+    fun startWakeMode(languageTag: String? = null) {
+        wakeWanted = true
+        if (!languageTag.isNullOrBlank() || languageTag == "auto") wakeLanguage = languageTag
+        if (!continuousListening && !isTtsSpeaking()) beginWakeRecognition()
+    }
+
+    fun stopWakeMode() {
+        wakeWanted = false
+        pauseWakeInternal()
+    }
+
+    fun isWakeModeWanted(): Boolean = wakeWanted
+
+    private fun pauseWakeInternal() {
+        cancelWakeRestart()
+        wakeGeneration++
+        destroyWakeRecognizer()
+    }
+
+    private fun destroyWakeRecognizer() {
+        val r = wakeRecognizer
+        wakeRecognizer = null
+        try {
+            r?.cancel()
+            r?.destroy()
+        } catch (_: Exception) {}
+    }
+
+    private fun cancelWakeRestart() {
+        wakeRestartRunnable?.let { mainHandler.removeCallbacks(it) }
+        wakeRestartRunnable = null
+    }
+
+    private fun resumeWakeIfWanted() {
+        if (wakeWanted && !continuousListening && !isTtsSpeaking()) {
+            beginWakeRecognition()
+        }
+    }
+
+    private fun beginWakeRecognition() {
+        if (!wakeWanted || continuousListening || isTtsSpeaking()) return
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) return
+        cancelWakeRestart()
+        wakeGeneration++
+        val gen = wakeGeneration
+        destroyWakeRecognizer()
+        val sr = try {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } catch (_: Exception) {
+            scheduleWakeRestart(1500L, gen)
+            return
+        }
+        wakeRecognizer = sr
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(error: Int) {
+                mainHandler.post {
+                    if (gen != wakeGeneration || !wakeWanted) return@post
+                    val delayMs = when (error) {
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> 4000L
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 350L
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 900L
+                        else -> 700L
+                    }
+                    scheduleWakeRestart(delayMs, gen)
+                }
+            }
+            override fun onResults(results: Bundle?) {
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty()
+                mainHandler.post {
+                    if (gen != wakeGeneration || !wakeWanted) return@post
+                    if (isWakePhrase(text)) triggerWakeWord() else scheduleWakeRestart(160L, gen)
+                }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty()
+                if (isWakePhrase(text)) {
+                    mainHandler.post {
+                        if (gen == wakeGeneration && wakeWanted) triggerWakeWord()
+                    }
+                }
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            val tag = resolveLanguageTag(wakeLanguage)
+            if (tag.isNotBlank()) {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, tag)
+            }
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 250L)
+        }
+        try {
+            sr.startListening(intent)
+        } catch (_: Exception) {
+            scheduleWakeRestart(900L, gen)
+        }
+    }
+
+    private fun scheduleWakeRestart(delayMs: Long, fromGen: Int) {
+        if (!wakeWanted || continuousListening || isTtsSpeaking()) return
+        if (fromGen != wakeGeneration) return
+        cancelWakeRestart()
+        val runnable = Runnable {
+            wakeRestartRunnable = null
+            if (wakeWanted && fromGen == wakeGeneration && !continuousListening && !isTtsSpeaking()) {
+                beginWakeRecognition()
+            }
+        }
+        wakeRestartRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun isWakePhrase(text: String): Boolean {
+        val t = text.lowercase(Locale.ROOT)
+        return t.contains("jarvis") || t.contains("javis") ||
+            t.contains("جارویس") || t.contains("جروس")
+    }
+
+    private fun triggerWakeWord() {
+        if (!wakeWanted) return
+        pauseWakeInternal()
+        mainHandler.post { onWakeWord?.invoke() }
     }
 
     // -----------------------------------------------------------------------
@@ -556,6 +717,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             resumeRecognition()
         } else {
             onStateChanged?.invoke(ListenState.IDLE)
+            resumeWakeIfWanted()
         }
     }
 
@@ -565,6 +727,8 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
     fun shutdown() {
         continuousListening = false
+        wakeWanted = false
+        pauseWakeInternal()
         cancelRestart()
         cancelSpeechResume()
         restoreSoundsRunnable?.let { mainHandler.removeCallbacks(it) }

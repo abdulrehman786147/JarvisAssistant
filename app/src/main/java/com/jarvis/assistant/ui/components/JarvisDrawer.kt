@@ -19,14 +19,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -48,6 +51,9 @@ import androidx.compose.ui.unit.sp
 /** Every entry in the side drawer navigates to its own screen. */
 enum class DrawerSection(val title: String) {
     NEW_CHAT("New Chat"),
+    VISION("Live Vision"),
+    CODE_STUDIO("AI Code Studio"),
+    MUSIC("AI Music Studio"),
     SETTINGS("Settings & Permissions"),
     PROFILE("Profile & Account"),
     PRIVACY("Privacy & Security"),
@@ -78,6 +84,9 @@ fun JarvisDrawerContent(
 ) {
     val entries = listOf(
         DrawerEntry(DrawerSection.NEW_CHAT, Icons.Filled.Chat),
+        DrawerEntry(DrawerSection.VISION, Icons.Filled.CameraAlt),
+        DrawerEntry(DrawerSection.CODE_STUDIO, Icons.Filled.Code),
+        DrawerEntry(DrawerSection.MUSIC, Icons.Filled.MusicNote),
         DrawerEntry(DrawerSection.SETTINGS, Icons.Filled.Settings),
         DrawerEntry(DrawerSection.PROFILE, Icons.Filled.Person),
         DrawerEntry(DrawerSection.PRIVACY, Icons.Filled.Lock),
@@ -156,7 +165,7 @@ fun JarvisDrawerContent(
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    "v1.0.0  •  Active",
+                    "v1.1.0  •  Yesmin Style",
                     color = Color(0xFF4ADE80),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium

@@ -25,13 +25,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,7 +60,7 @@ import com.jarvis.assistant.MainViewModel
 import com.jarvis.assistant.data.ChatRole
 import com.jarvis.assistant.ui.components.AtomLogo
 import com.jarvis.assistant.ui.components.GlowingMicButton
-import com.jarvis.assistant.ui.components.JarvisOrb
+import com.jarvis.assistant.ui.components.JarvisAvatar
 import com.jarvis.assistant.voice.ListenState
 
 @Composable
@@ -65,12 +69,19 @@ fun ChatScreen(
     onRequestMicPermission: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenMenu: () -> Unit,
+    onStartCall: () -> Unit,
+    onOpenVision: () -> Unit,
+    onOpenCodeStudio: () -> Unit,
+    onOpenMusic: () -> Unit,
+    onOpenWorkspaces: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
     val visibleMessages = remember(state.messages) { state.messages.filter { !it.hidden } }
-    val hasConversation = visibleMessages.any { it.role == ChatRole.USER }
+    // Count hidden voice messages too: voice input stays invisible in the UI, but
+    // Jarvis's replies to it must still open the conversation view.
+    val hasConversation = state.messages.any { it.role == ChatRole.USER }
 
     val onMicClick: () -> Unit = {
         if (state.micActive) {
@@ -122,6 +133,23 @@ fun ChatScreen(
                 )
             }
             Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x2210B981))
+                    .border(1.dp, Color(0x664ADE80), CircleShape)
+                    .clickable(onClick = onStartCall),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Filled.Call,
+                    contentDescription = "Voice Call",
+                    tint = Color(0xFF4ADE80),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             ActivePill(state.listenState)
             Spacer(Modifier.width(8.dp))
             Box(
@@ -147,7 +175,7 @@ fun ChatScreen(
         }
 
         if (!hasConversation) {
-            // ---------- Home / hero view ----------
+            // ---------- Home / hero view (Yesmin AI style) ----------
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -155,35 +183,59 @@ fun ChatScreen(
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(Modifier.height(6.dp))
-                JarvisOrb()
+                Spacer(Modifier.height(2.dp))
+                JarvisAvatar(
+                    state = state.listenState,
+                    avatarSize = 228.dp
+                )
                 Text(
                     "Hi, I'm Jarvis",
                     color = Color.White,
-                    fontSize = 26.sp,
+                    fontSize = 25.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
-                    "How can I help you today?",
+                    "Aapki AI girlfriend & phone assistant",
                     color = Color(0xFF93A4BE),
-                    fontSize = 14.sp
+                    fontSize = 13.sp
                 )
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    "Tap to speak",
-                    color = Color(0xFFB6C4DA),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.5.sp
-                )
-                Spacer(Modifier.height(10.dp))
-                GlowingMicButton(
-                    isListening = state.micActive,
-                    onClick = onMicClick
-                )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GlowingMicButton(
+                        isListening = state.micActive,
+                        onClick = onMicClick,
+                        buttonSize = 76.dp
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Column {
+                        Text(
+                            if (state.micActive) "Sun rahi hoon... stop karne ke liye tap karo" else "Tap to speak",
+                            color = Color(0xFFB6C4DA),
+                            fontSize = 12.sp
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Button(
+                            onClick = onStartCall,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Call,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Voice Call", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
                 if (state.listenState != ListenState.IDLE) {
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = statusLabel(state.listenState, state.statusMessage),
                         color = statusColor(state.listenState),
@@ -196,7 +248,57 @@ fun ChatScreen(
                     Spacer(Modifier.height(8.dp))
                     AccessibilityWarning(onOpenSettings = onOpenSettings)
                 }
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    "EXPLORE JARVIS",
+                    color = Color(0xFF7C8BA1),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.2.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FeatureCard(
+                        emoji = "📷",
+                        title = "Live Vision",
+                        subtitle = "Camera se dekho",
+                        onClick = onOpenVision,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FeatureCard(
+                        emoji = "💻",
+                        title = "Code Studio",
+                        subtitle = "AI app banaye",
+                        onClick = onOpenCodeStudio,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FeatureCard(
+                        emoji = "🎵",
+                        title = "Music Studio",
+                        subtitle = "AI music banaye",
+                        onClick = onOpenMusic,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FeatureCard(
+                        emoji = "🗂️",
+                        title = "Workspaces",
+                        subtitle = "Saved commands",
+                        onClick = onOpenWorkspaces,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
             }
         } else {
             // ---------- Conversation view ----------
@@ -260,6 +362,30 @@ fun ChatScreen(
             onMic = onMicClick
         )
         Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun FeatureCard(
+    emoji: String,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(Color(0xCC0E1830))
+            .border(1.dp, Color(0xFF22345C), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 11.dp)
+    ) {
+        Text(emoji, fontSize = 21.sp)
+        Spacer(Modifier.height(5.dp))
+        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, color = Color(0xFF93A4BE), fontSize = 11.sp)
     }
 }
 
