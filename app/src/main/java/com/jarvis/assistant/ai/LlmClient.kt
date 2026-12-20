@@ -66,7 +66,8 @@ class LlmClient {
     suspend fun send(
         settings: JarvisSettings,
         history: List<ChatMessage>,
-        userText: String
+        userText: String,
+        memories: List<String> = emptyList()
     ): LlmResult = withContext(Dispatchers.IO) {
         validateSettings(settings)?.let { return@withContext LlmResult.Error(it) }
 
@@ -74,7 +75,7 @@ class LlmClient {
         var lastError = ""
         for (model in chain) {
             try {
-                val raw = callModel(settings, model, history, userText)
+                val raw = callModel(settings, model, history, userText, memories)
                 val action = ActionParser.parse(raw)
                 return@withContext LlmResult.Success(action, raw, model)
             } catch (e: ApiException) {
@@ -105,7 +106,7 @@ class LlmClient {
         var lastError = ""
         for (model in chain) {
             try {
-                val raw = callModel(settings, model, emptyList(), TEST_PROMPT)
+                val raw = callModel(settings, model, emptyList(), TEST_PROMPT, emptyList())
                 val action = ActionParser.parse(raw)
                 return@withContext LlmResult.Success(action, raw, model)
             } catch (e: ApiException) {
@@ -172,12 +173,13 @@ class LlmClient {
         settings: JarvisSettings,
         model: String,
         history: List<ChatMessage>,
-        userText: String
+        userText: String,
+        memories: List<String>
     ): String {
         return if (isGeminiBase(settings.baseUrl)) {
-            callGemini(settings, model, history, userText)
+            callGemini(settings, model, history, userText, memories)
         } else {
-            callOpenAiCompatible(settings, model, history, userText)
+            callOpenAiCompatible(settings, model, history, userText, memories)
         }
     }
 
@@ -321,7 +323,8 @@ class LlmClient {
         settings: JarvisSettings,
         model: String,
         history: List<ChatMessage>,
-        userText: String
+        userText: String,
+        memories: List<String>
     ): String {
         val base = settings.baseUrl.trimEnd('/')
         val url = "$base/v1beta/models/$model:generateContent?key=${settings.apiKey.trim()}"
@@ -329,14 +332,14 @@ class LlmClient {
         val systemInstruction = JsonObject().apply {
             add("parts", JsonArray().apply {
                 add(JsonObject().apply {
-                    addProperty("text", ActionSchema.systemPrompt(settings.language))
+                    addProperty("text", ActionSchema.systemPrompt(settings.language, memories))
                 })
             })
         }
 
         val contents = JsonArray()
         // include recent history for context (last 10 turns)
-        val recent = history.takeLast(10).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
+        val recent = history.takeLast(24).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
         for (msg in recent) {
             contents.add(JsonObject().apply {
                 addProperty("role", if (msg.role == ChatRole.USER) "user" else "model")
@@ -393,7 +396,8 @@ class LlmClient {
         settings: JarvisSettings,
         model: String,
         history: List<ChatMessage>,
-        userText: String
+        userText: String,
+        memories: List<String>
     ): String {
         val base = settings.baseUrl.trimEnd('/')
         val url = if (base.endsWith("/v1")) "$base/chat/completions" else "$base/v1/chat/completions"
@@ -401,9 +405,9 @@ class LlmClient {
         val messages = JsonArray()
         messages.add(JsonObject().apply {
             addProperty("role", "system")
-            addProperty("content", ActionSchema.systemPrompt(settings.language))
+            addProperty("content", ActionSchema.systemPrompt(settings.language, memories))
         })
-        val recent = history.takeLast(10).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
+        val recent = history.takeLast(24).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
         for (msg in recent) {
             messages.add(JsonObject().apply {
                 addProperty("role", if (msg.role == ChatRole.USER) "user" else "assistant")

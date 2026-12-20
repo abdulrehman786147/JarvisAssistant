@@ -1,6 +1,8 @@
 package com.jarvis.assistant
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvis.assistant.accessibility.ActionResult
@@ -11,6 +13,7 @@ import com.jarvis.assistant.ai.LlmResult
 import com.jarvis.assistant.ai.ModelDiscoveryResult
 import com.jarvis.assistant.data.ChatMessage
 import com.jarvis.assistant.data.ChatRole
+import com.jarvis.assistant.data.ConversationStore
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.SettingsStore
 import com.jarvis.assistant.voice.ListenState
@@ -46,6 +49,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app: Application = application
     private val settingsStore = SettingsStore.getInstance(application)
+    private val conversationStore = ConversationStore.getInstance(application)
     private val llmClient = LlmClient()
     private val voiceManager = VoiceManager(application)
     private var detectJob: Job? = null
@@ -92,6 +96,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         refreshAccessibilityStatus()
         maybeAutoStartService()
+        loadConversation()
+    }
+
+    private fun loadConversation() {
+        val saved = conversationStore.loadMessages()
+        if (saved.isNotEmpty()) {
+            _uiState.update { it.copy(messages = saved) }
+        } else {
+            addSystemGreeting()
+        }
+    }
+
+    private fun persistMessages() {
+        conversationStore.saveMessages(_uiState.value.messages)
+    }
+
+    fun clearMemory() {
+        conversationStore.clearAll()
+        _uiState.update { it.copy(messages = emptyList(), statusMessage = "Memory cleared.") }
         addSystemGreeting()
     }
 
@@ -104,6 +127,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "Hi jaan! Main Jarvis hoon. Pehle Settings me apna API key daal do (Gemini ya OpenAI-compatible), phir main tumse baat shuru karti hoon."
         }
         _uiState.update { it.copy(messages = listOf(ChatMessage(role = ChatRole.ASSISTANT, text = msg))) }
+        persistMessages()
     }
 
     private fun maybeAutoStartService() {
@@ -291,6 +315,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 statusMessage = "Thinking..."
             )
         }
+        persistMessages()
 
         if (!settings.isConfigured()) {
             val err = "API key is missing. Open Settings, paste your API key, set base URL/model, then tap Test Connection."
@@ -301,7 +326,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val history = _uiState.value.messages
-            when (val result = llmClient.send(settings, history, text)) {
+            val memories = conversationStore.loadMemories()
+            when (val result = llmClient.send(settings, history, text, memories)) {
                 is LlmResult.Success -> {
                     applyModelSwitch(settings, result.modelUsed)
                     handleAction(result.action)
@@ -319,11 +345,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val replyText = action.reply.ifBlank { "Done." }
         val actionName = action.action.lowercase()
 
+        // Save personal facts the model wants to remember forever
+        if (!action.remember.isNullOrBlank()) {
+            conversationStore.addMemory(action.remember)
+        }
+
         // Execute device action if needed
         val actionResult: ActionResult? = when (actionName) {
             "open_app", "click_text", "scroll", "back", "home", "read_screen" -> {
                 executeDeviceAction(actionName, action.target)
             }
+            "open_url" -> openUrl(action.target)
             else -> null
         }
 
@@ -380,9 +412,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun openUrl(target: String?): ActionResult {
+        val raw = target?.trim().orEmpty()
+        if (raw.isBlank()) return ActionResult(false, "No URL provided to open.")
+        val fixed = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(fixed)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(intent)
+            ActionResult(true, "Opened $fixed")
+        } catch (e: Exception) {
+            ActionResult(false, "Could not open URL: ${e.message}")
+        }
+    }
+
     private fun appendAssistant(text: String, speak: Boolean, actionSummary: String? = null, language: String? = null) {
         val msg = ChatMessage(role = ChatRole.ASSISTANT, text = text, actionSummary = actionSummary)
         _uiState.update { it.copy(messages = it.messages + msg) }
+        persistMessages()
     }
 
     private fun bcpToShort(tag: String): String {

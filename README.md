@@ -153,7 +153,13 @@ Notes:
 
 ## Persona
 
-Jarvis talks like a caring, playful AI girlfriend — warm, affectionate and supportive — while still being a safe phone assistant that can open apps, read the screen and scroll when asked. Reply language follows the user (Roman Urdu in → Roman Urdu out). Romance stays tasteful (no explicit content).
+Jarvis talks like a caring, playful AI girlfriend — warm, affectionate and supportive — and always tries to fulfil the user's requests using its phone actions (open apps, open websites, read screen, scroll, back, home, tap). Reply language follows the user (Roman Urdu in → Roman Urdu out). Romance stays tasteful (no explicit content).
+
+## Persistent memory
+
+- Chat history (last 60 messages) and personal facts Jarvis learns (name, likes, birthday, promises, etc.) are saved encrypted on-device, so Jarvis remembers across app restarts.
+- The model returns an optional `remember` field in its JSON; those facts are stored and injected into the system prompt.
+- Settings → **Memory & Chat History** → **Clear chat history & memory** wipes both.
 
 ---
 

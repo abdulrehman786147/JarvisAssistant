@@ -285,6 +285,25 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
+        // Memory section
+        SectionCard(title = "Memory & Chat History") {
+            Text(
+                text = "Jarvis remembers your conversation and personal details (name, likes, important dates, promises) across app restarts. Everything is stored encrypted on this device only.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    viewModel.clearMemory()
+                    Toast.makeText(context, "Chat history & memory cleared", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Clear chat history & memory") }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
         // Language section
         SectionCard(title = "Voice & Language") {
             ExposedDropdownMenuBox(
