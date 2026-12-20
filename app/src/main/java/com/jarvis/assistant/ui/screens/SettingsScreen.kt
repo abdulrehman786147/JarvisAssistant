@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +67,12 @@ fun SettingsScreen(
     var autoSpeak by remember(settings.autoSpeak) { mutableStateOf(settings.autoSpeak) }
     var autoStart by remember(settings.autoStartService) { mutableStateOf(settings.autoStartService) }
 
+    // Reflect auto-detected provider/base URL and model into the editable fields
+    LaunchedEffect(uiState.detectedBaseUrl, uiState.detectedModel) {
+        uiState.detectedBaseUrl?.takeIf { it.isNotBlank() }?.let { baseUrl = it }
+        uiState.detectedModel?.takeIf { it.isNotBlank() }?.let { modelName = it }
+    }
+
     val scrollState = rememberScrollState()
 
     Column(
@@ -82,7 +89,11 @@ fun SettingsScreen(
         SectionCard(title = "AI Provider") {
             OutlinedTextField(
                 value = apiKey,
-                onValueChange = { apiKey = it },
+                onValueChange = {
+                    apiKey = it
+                    // Auto-detect provider + best model as soon as a key is pasted/typed
+                    viewModel.autoDetectFromApiKey(it, baseUrl)
+                },
                 label = { Text("API Key") },
                 placeholder = { Text("AIza... or sk-...") },
                 modifier = Modifier.fillMaxWidth(),
@@ -94,7 +105,7 @@ fun SettingsScreen(
                         Text(if (showKey) "Hide" else "Show")
                     }
                 },
-                supportingText = { Text("Stored encrypted on device (EncryptedSharedPreferences). Never logged or uploaded.") }
+                supportingText = { Text("Stored encrypted on device. Provider & model auto-detect when you paste the key.") }
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -117,13 +128,31 @@ fun SettingsScreen(
                 label = { Text("Model Name") },
                 placeholder = { Text("gemini-1.5-flash") },
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                singleLine = true,
+                trailingIcon = {
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.autoDetectFromApiKey(apiKey, baseUrl, force = true) },
+                        enabled = apiKey.isNotBlank() && !uiState.isDetectingModels
+                    ) {
+                        Text(if (uiState.isDetectingModels) "..." else "Auto")
+                    }
+                },
+                supportingText = {
+                    val msg = uiState.modelDetectionMessage
+                    when {
+                        uiState.isDetectingModels -> Text("Detecting best model...")
+                        msg != null -> Text(msg)
+                        settings.availableModels.size > 1 ->
+                            Text("Auto-fallback chain (${settings.availableModels.size} models): ${settings.availableModels.joinToString(", ")}")
+                        else -> Text("Paste API key to auto-select. If this model is busy, next model is tried automatically.")
+                    }
+                }
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Examples:\n• Gemini: base URL https://generativelanguage.googleapis.com, model gemini-1.5-flash, key = your Google AI key\n• OpenAI-compatible: base URL https://api.openai.com/v1, model gpt-4o-mini, key = sk-...",
+                text = "Examples:\n• Gemini: key starts with AIza → base URL and model are chosen automatically (e.g. gemini-2.5-flash)\n• OpenAI-compatible: key starts with sk- → OpenAI models auto-selected (e.g. gpt-4o-mini)\n• Overloaded / rate-limited model → Jarvis automatically switches to the next available model.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -139,7 +168,8 @@ fun SettingsScreen(
                             modelName = modelName,
                             language = settings.language,
                             autoSpeak = autoSpeak,
-                            autoStartService = autoStart
+                            autoStartService = autoStart,
+                            availableModels = settings.availableModels
                         )
                         viewModel.saveSettings(draft)
                         Toast.makeText(context, "Settings saved", Toast.LENGTH_SHORT).show()
@@ -169,7 +199,8 @@ fun SettingsScreen(
                             modelName = modelName,
                             language = settings.language,
                             autoSpeak = autoSpeak,
-                            autoStartService = autoStart
+                            autoStartService = autoStart,
+                            availableModels = settings.availableModels
                         )
                         viewModel.testConnection(draft)
                     },

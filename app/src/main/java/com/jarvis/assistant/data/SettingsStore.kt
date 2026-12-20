@@ -36,7 +36,11 @@ class SettingsStore(context: Context) {
             modelName = prefs.getString(KEY_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL,
             language = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
             autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
-            autoStartService = prefs.getBoolean(KEY_AUTO_START, false)
+            autoStartService = prefs.getBoolean(KEY_AUTO_START, false),
+            availableModels = (prefs.getString(KEY_AVAILABLE_MODELS, "") ?: "")
+                .split("\n")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
         )
     }
 
@@ -48,6 +52,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_LANGUAGE, settings.language)
             .putBoolean(KEY_AUTO_SPEAK, settings.autoSpeak)
             .putBoolean(KEY_AUTO_START, settings.autoStartService)
+            .putString(KEY_AVAILABLE_MODELS, settings.availableModels.joinToString("\n"))
             .apply()
         _settings.value = settings.copy(
             apiKey = settings.apiKey.trim(),
@@ -67,6 +72,7 @@ class SettingsStore(context: Context) {
         private const val KEY_LANGUAGE = "language"
         private const val KEY_AUTO_SPEAK = "auto_speak"
         private const val KEY_AUTO_START = "auto_start"
+        private const val KEY_AVAILABLE_MODELS = "available_models"
 
         const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
         const val DEFAULT_MODEL = "gemini-1.5-flash"
@@ -88,7 +94,10 @@ data class JarvisSettings(
     val modelName: String = SettingsStore.DEFAULT_MODEL,
     val language: String = "auto", // auto, ur, en, hi, ar
     val autoSpeak: Boolean = true,
-    val autoStartService: Boolean = false
+    val autoStartService: Boolean = false,
+    // Ordered list of models available for this API key.
+    // Used to auto-switch to the next model when the current one is rate-limited/overloaded.
+    val availableModels: List<String> = emptyList()
 ) {
     fun isConfigured(): Boolean = apiKey.isNotBlank() && baseUrl.isNotBlank() && modelName.isNotBlank()
 

@@ -8,12 +8,15 @@ import com.jarvis.assistant.accessibility.JarvisAccessibilityService
 import com.jarvis.assistant.ai.JarvisAction
 import com.jarvis.assistant.ai.LlmClient
 import com.jarvis.assistant.ai.LlmResult
+import com.jarvis.assistant.ai.ModelDiscoveryResult
 import com.jarvis.assistant.data.ChatMessage
 import com.jarvis.assistant.data.ChatRole
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.SettingsStore
 import com.jarvis.assistant.voice.ListenState
 import com.jarvis.assistant.voice.VoiceManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,7 +34,12 @@ data class UiState(
     val isTestingConnection: Boolean = false,
     val testResult: String? = null,
     val isProcessing: Boolean = false,
-    val accessibilityEnabled: Boolean = false
+    val accessibilityEnabled: Boolean = false,
+    val isDetectingModels: Boolean = false,
+    val modelDetectionMessage: String? = null,
+    val detectedBaseUrl: String? = null,
+    val detectedModel: String? = null,
+    val detectedModels: List<String> = emptyList()
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -40,6 +48,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = SettingsStore.getInstance(application)
     private val llmClient = LlmClient()
     private val voiceManager = VoiceManager(application)
+    private var detectJob: Job? = null
 
     private val _uiState = MutableStateFlow(UiState(settings = settingsStore.read()))
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -132,6 +141,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Called whenever the API key field changes (debounced). Detects the provider from the key,
+     * fetches the available models, and auto-selects the best one. The rest are kept as a
+     * fallback chain for automatic switching when a model is busy/rate-limited.
+     */
+    fun autoDetectFromApiKey(apiKey: String, baseUrl: String, force: Boolean = false) {
+        detectJob?.cancel()
+        val key = apiKey.trim()
+        if (key.isBlank() || (!force && key.length < 12)) return
+        detectJob = viewModelScope.launch {
+            if (!force) delay(900)
+            _uiState.update {
+                it.copy(isDetectingModels = true, modelDetectionMessage = "Detecting provider & best model...")
+            }
+            when (val result = llmClient.discoverModels(key, baseUrl)) {
+                is ModelDiscoveryResult.Success -> {
+                    val best = result.models.firstOrNull()
+                    _uiState.update {
+                        it.copy(
+                            isDetectingModels = false,
+                            detectedBaseUrl = result.baseUrl,
+                            detectedModel = best,
+                            detectedModels = result.models,
+                            modelDetectionMessage = if (best != null) {
+                                "✅ ${result.provider}: auto-selected $best (${result.models.size} models available for auto-fallback)"
+                            } else {
+                                "No models available for this key."
+                            }
+                        )
+                    }
+                    if (best != null) {
+                        val current = settingsStore.read()
+                        val updated = current.copy(
+                            apiKey = key,
+                            baseUrl = result.baseUrl,
+                            modelName = best,
+                            availableModels = result.models
+                        )
+                        settingsStore.save(updated)
+                        _uiState.update { it.copy(settings = updated, statusMessage = "Model auto-selected: $best") }
+                    }
+                }
+                is ModelDiscoveryResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isDetectingModels = false,
+                            modelDetectionMessage = "⚠️ Auto-detect failed: ${result.message}"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun testConnection(settings: JarvisSettings) {
         // Save first so the test uses the latest values
         settingsStore.save(settings)
@@ -139,11 +202,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             when (val result = llmClient.testConnection(settings)) {
                 is LlmResult.Success -> {
+                    val switched = applyModelSwitch(settings, result.modelUsed)
                     _uiState.update {
                         it.copy(
                             isTestingConnection = false,
-                            testResult = "✅ Connection OK. Model replied: ${result.action.reply}",
-                            statusMessage = "Connection OK"
+                            testResult = "✅ Connection OK" +
+                                (if (result.modelUsed.isNotBlank()) " (model: ${result.modelUsed})" else "") +
+                                ". Model replied: ${result.action.reply}",
+                            statusMessage = if (switched != null) "Switched to ${switched} (previous model busy)" else "Connection OK"
                         )
                     }
                 }
@@ -158,6 +224,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    /**
+     * If the model that actually answered differs from the configured one, remember it as the
+     * new active model (and put it first in the fallback chain). Returns the new model name or null.
+     */
+    private fun applyModelSwitch(settings: JarvisSettings, modelUsed: String): String? {
+        val used = modelUsed.trim()
+        if (used.isBlank() || used == settings.modelName.trim()) return null
+        val updated = settings.copy(
+            modelName = used,
+            availableModels = (listOf(used) + settings.availableModels.filter { it != used }).distinct()
+        )
+        settingsStore.save(updated)
+        _uiState.update {
+            it.copy(
+                settings = updated,
+                detectedModel = used,
+                detectedModels = updated.availableModels,
+                modelDetectionMessage = "Auto-switched to $used (previous model was busy/rate-limited)"
+            )
+        }
+        return used
     }
 
     fun startListening() {
@@ -213,7 +302,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val history = _uiState.value.messages
             when (val result = llmClient.send(settings, history, text)) {
-                is LlmResult.Success -> handleAction(result.action)
+                is LlmResult.Success -> {
+                    applyModelSwitch(settings, result.modelUsed)
+                    handleAction(result.action)
+                }
                 is LlmResult.Error -> {
                     appendAssistant("Error: ${result.message}", speak = false)
                     _uiState.update { it.copy(isProcessing = false, listenState = ListenState.ERROR, statusMessage = result.message) }
