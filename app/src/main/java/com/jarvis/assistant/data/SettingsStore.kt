@@ -37,6 +37,7 @@ class SettingsStore(context: Context) {
             language = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
             autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
             autoStartService = prefs.getBoolean(KEY_AUTO_START, false),
+            darkMode = prefs.getBoolean(KEY_DARK_MODE, true),
             availableModels = (prefs.getString(KEY_AVAILABLE_MODELS, "") ?: "")
                 .split("\n")
                 .map { it.trim() }
@@ -52,6 +53,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_LANGUAGE, settings.language)
             .putBoolean(KEY_AUTO_SPEAK, settings.autoSpeak)
             .putBoolean(KEY_AUTO_START, settings.autoStartService)
+            .putBoolean(KEY_DARK_MODE, settings.darkMode)
             .putString(KEY_AVAILABLE_MODELS, settings.availableModels.joinToString("\n"))
             .apply()
         _settings.value = settings.copy(
@@ -72,6 +74,7 @@ class SettingsStore(context: Context) {
         private const val KEY_LANGUAGE = "language"
         private const val KEY_AUTO_SPEAK = "auto_speak"
         private const val KEY_AUTO_START = "auto_start"
+        private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_AVAILABLE_MODELS = "available_models"
 
         const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
@@ -95,6 +98,7 @@ data class JarvisSettings(
     val language: String = "auto", // auto, ur, en, hi, ar
     val autoSpeak: Boolean = true,
     val autoStartService: Boolean = false,
+    val darkMode: Boolean = true,
     // Ordered list of models available for this API key.
     // Used to auto-switch to the next model when the current one is rate-limited/overloaded.
     val availableModels: List<String> = emptyList()

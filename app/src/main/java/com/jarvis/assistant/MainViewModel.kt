@@ -118,6 +118,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         addSystemGreeting()
     }
 
+    /** Starts a fresh chat (keeps persistent personal memories). */
+    fun newChat() {
+        voiceManager.stopSpeaking()
+        _uiState.update {
+            it.copy(
+                messages = emptyList(),
+                inputText = "",
+                partialSpeech = "",
+                listenState = ListenState.IDLE,
+                statusMessage = "New chat"
+            )
+        }
+        addSystemGreeting()
+    }
+
+    fun setDarkMode(enabled: Boolean) {
+        settingsStore.save(settingsStore.read().copy(darkMode = enabled))
+        _uiState.update { it.copy(statusMessage = if (enabled) "Dark mode on" else "Dark mode off") }
+    }
+
     private fun addSystemGreeting() {
         val s = settingsStore.read()
         val configured = s.isConfigured()

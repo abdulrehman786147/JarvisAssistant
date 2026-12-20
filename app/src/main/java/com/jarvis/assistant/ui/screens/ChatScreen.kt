@@ -25,13 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.Icon
@@ -55,9 +52,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.MainViewModel
-import com.jarvis.assistant.UiState
 import com.jarvis.assistant.data.ChatRole
 import com.jarvis.assistant.ui.components.AtomLogo
+import com.jarvis.assistant.ui.components.GlowingMicButton
 import com.jarvis.assistant.ui.components.JarvisOrb
 import com.jarvis.assistant.voice.ListenState
 
@@ -66,11 +63,21 @@ fun ChatScreen(
     viewModel: MainViewModel,
     onRequestMicPermission: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
     val hasConversation = state.messages.any { it.role == ChatRole.USER }
+
+    val onMicClick: () -> Unit = {
+        if (state.listenState == ListenState.LISTENING) {
+            viewModel.stopListening()
+        } else {
+            if (!state.micPermissionGranted) onRequestMicPermission()
+            viewModel.startListening()
+        }
+    }
 
     LaunchedEffect(state.messages.size) {
         if (hasConversation && state.messages.isNotEmpty()) {
@@ -90,7 +97,7 @@ fun ChatScreen(
                 .padding(top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = onOpenMenu, modifier = Modifier.size(34.dp)) {
                 Icon(Icons.Filled.Menu, contentDescription = "Menu", tint = Color(0xFFE2E8F0))
             }
             Spacer(Modifier.width(4.dp))
@@ -146,6 +153,7 @@ fun ChatScreen(
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                Spacer(Modifier.height(6.dp))
                 JarvisOrb()
                 Text(
                     "Hi, I'm Jarvis",
@@ -159,18 +167,29 @@ fun ChatScreen(
                     color = Color(0xFF93A4BE),
                     fontSize = 14.sp
                 )
-                Spacer(Modifier.height(14.dp))
-
-                PermissionsCard(state = state, onOpenSettings = onOpenSettings)
-
-                Spacer(Modifier.height(12.dp))
-                LanguageRow(
-                    selected = state.settings.language,
-                    onSelect = { viewModel.setLanguage(it) }
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    "Tap to speak",
+                    color = Color(0xFFB6C4DA),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.5.sp
                 )
-                Spacer(Modifier.height(8.dp))
-                QuickCommandsRow(onClick = { viewModel.sendQuickCommand(it) })
-
+                Spacer(Modifier.height(10.dp))
+                GlowingMicButton(
+                    isListening = state.listenState == ListenState.LISTENING,
+                    onClick = onMicClick
+                )
+                Spacer(Modifier.height(10.dp))
+                if (state.listenState != ListenState.IDLE) {
+                    Text(
+                        text = statusLabel(state.listenState, state.statusMessage),
+                        color = statusColor(state.listenState),
+                        fontSize = 12.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (!state.accessibilityEnabled) {
                     Spacer(Modifier.height(8.dp))
                     AccessibilityWarning(onOpenSettings = onOpenSettings)
@@ -246,14 +265,7 @@ fun ChatScreen(
             isListening = state.listenState == ListenState.LISTENING,
             onValueChange = { viewModel.onInputChanged(it) },
             onSend = { viewModel.sendCurrentInput() },
-            onMic = {
-                if (state.listenState == ListenState.LISTENING) {
-                    viewModel.stopListening()
-                } else {
-                    if (!state.micPermissionGranted) onRequestMicPermission()
-                    viewModel.startListening()
-                }
-            }
+            onMic = onMicClick
         )
         Spacer(Modifier.height(10.dp))
     }
@@ -288,126 +300,6 @@ private fun ActivePill(state: ListenState) {
 }
 
 @Composable
-private fun PermissionsCard(state: UiState, onOpenSettings: () -> Unit) {
-    val allowed = listOf(
-        Triple("Voice Interaction", if (state.micPermissionGranted) "Enabled" else "Tap to allow", state.micPermissionGranted),
-        Triple("Screen Automation", if (state.accessibilityEnabled) "Enabled" else "Off", state.accessibilityEnabled),
-        Triple("Model Auto-Fallback", if (state.settings.availableModels.size > 1) "Enabled" else "Ready", true),
-        Triple("Dark Mode & Themes", "Enabled", true)
-    )
-    val restricted = listOf(
-        "External Data Sharing" to "Blocked",
-        "Unauthorized Location Tracking" to "Blocked",
-        "Microphone Always-On" to "Disabled",
-        "Automated Financial Payments" to "Blocked"
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xCC0E1830))
-            .border(1.dp, Color(0xFF22345C), RoundedCornerShape(20.dp))
-            .clickable(onClick = onOpenSettings)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.Filled.Settings,
-                contentDescription = null,
-                tint = Color(0xFFA78BFA),
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "Settings & Permissions",
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Color(0xFF1E2C4D))
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "ALLOWED",
-            color = Color(0xFF94A3B8),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
-        )
-        Spacer(Modifier.height(6.dp))
-        allowed.forEach { (name, value, ok) ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Filled.Check,
-                    contentDescription = null,
-                    tint = Color(0xFF34D399),
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(name, color = Color(0xFFDCE6F5), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                Text(
-                    value,
-                    color = if (ok) Color(0xFF34D399) else Color(0xFFFBBF24),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Color(0xFF1E2C4D))
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "RESTRICTED",
-            color = Color(0xFF94A3B8),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
-        )
-        Spacer(Modifier.height(6.dp))
-        restricted.forEachIndexed { i, (name, value) ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Filled.Close,
-                    contentDescription = null,
-                    tint = Color(0xFFF87171),
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(name, color = Color(0xFFDCE6F5), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                Text(
-                    value,
-                    color = if (i == 2) Color(0xFF94A3B8) else Color(0xFFF87171),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun AccessibilityWarning(onOpenSettings: () -> Unit) {
     Row(
         modifier = Modifier
@@ -426,27 +318,6 @@ private fun AccessibilityWarning(onOpenSettings: () -> Unit) {
         )
         TextButton(onClick = onOpenSettings) {
             Text("Fix", color = Color(0xFF67E8F9), fontSize = 12.sp)
-        }
-    }
-}
-
-@Composable
-private fun LanguageRow(selected: String, onSelect: (String) -> Unit) {
-    val langs = listOf(
-        "auto" to "Auto",
-        "ur" to "Urdu",
-        "en" to "English",
-        "hi" to "Hindi",
-        "ar" to "Arabic"
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        langs.forEach { (code, label) ->
-            SelectablePill(label = label, selected = selected == code, onClick = { onSelect(code) })
         }
     }
 }

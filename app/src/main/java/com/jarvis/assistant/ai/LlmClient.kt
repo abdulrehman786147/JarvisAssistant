@@ -326,6 +326,27 @@ class LlmClient {
         userText: String,
         memories: List<String>
     ): String {
+        return try {
+            executeGemini(settings, model, history, userText, memories, minimal = false)
+        } catch (e: ApiException) {
+            // Some Gemini models reject newer optional fields (thinkingConfig / responseMimeType).
+            // Retry once with a minimal, widely-supported body before giving up.
+            if (e.code == 400) {
+                executeGemini(settings, model, history, userText, memories, minimal = true)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun executeGemini(
+        settings: JarvisSettings,
+        model: String,
+        history: List<ChatMessage>,
+        userText: String,
+        memories: List<String>,
+        minimal: Boolean
+    ): String {
         val base = settings.baseUrl.trimEnd('/')
         val url = "$base/v1beta/models/$model:generateContent?key=${settings.apiKey.trim()}"
 
@@ -338,7 +359,7 @@ class LlmClient {
         }
 
         val contents = JsonArray()
-        // include recent history for context (last 10 turns)
+        // include recent history for context (last 16 messages)
         val recent = history.takeLast(16).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
         for (msg in recent) {
             contents.add(JsonObject().apply {
@@ -361,10 +382,12 @@ class LlmClient {
             addProperty("temperature", 0.4)
             addProperty("topP", 0.95)
             addProperty("maxOutputTokens", 512)
-            addProperty("responseMimeType", "application/json")
-            // Disable slow "thinking" on Gemini 2.5/3 Flash models for fast replies
-            if (lowerModel.contains("flash") && (lowerModel.contains("2.5") || lowerModel.contains("3"))) {
-                add("thinkingConfig", JsonObject().apply { addProperty("thinkingBudget", 0) })
+            if (!minimal) {
+                addProperty("responseMimeType", "application/json")
+                // Disable slow "thinking" on Gemini 2.5/3 Flash models for fast replies
+                if (lowerModel.contains("flash") && (lowerModel.contains("2.5") || lowerModel.contains("3"))) {
+                    add("thinkingConfig", JsonObject().apply { addProperty("thinkingBudget", 0) })
+                }
             }
         }
         val body = JsonObject().apply {
@@ -405,6 +428,27 @@ class LlmClient {
         userText: String,
         memories: List<String>
     ): String {
+        return try {
+            executeOpenAi(settings, model, history, userText, memories, minimal = false)
+        } catch (e: ApiException) {
+            // Some OpenAI-compatible providers/models reject response_format or temperature.
+            // Retry once with only model + messages (widely supported).
+            if (e.code == 400) {
+                executeOpenAi(settings, model, history, userText, memories, minimal = true)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun executeOpenAi(
+        settings: JarvisSettings,
+        model: String,
+        history: List<ChatMessage>,
+        userText: String,
+        memories: List<String>,
+        minimal: Boolean
+    ): String {
         val base = settings.baseUrl.trimEnd('/')
         val url = if (base.endsWith("/v1")) "$base/chat/completions" else "$base/v1/chat/completions"
 
@@ -428,10 +472,12 @@ class LlmClient {
         val body = JsonObject().apply {
             addProperty("model", model)
             add("messages", messages)
-            addProperty("temperature", 0.4)
-            addProperty("max_tokens", 512)
-            // Ask for JSON mode when supported; ignored by servers that don't support it.
-            add("response_format", JsonObject().apply { addProperty("type", "json_object") })
+            if (!minimal) {
+                addProperty("temperature", 0.4)
+                addProperty("max_tokens", 512)
+                // Ask for JSON mode when supported; ignored by servers that don't support it.
+                add("response_format", JsonObject().apply { addProperty("type", "json_object") })
+            }
         }
 
         val request = Request.Builder()
@@ -473,7 +519,16 @@ class LlmClient {
             body.take(300)
         }
         val message = when (code) {
-            400 -> "Bad request (400): $detail"
+            400 -> {
+                val lower = detail.lowercase()
+                if (lower.contains("api key not valid") || lower.contains("api_key_invalid") ||
+                    lower.contains("api key expired") || lower.contains("invalid api key")
+                ) {
+                    "API key is not valid (400). Copy the key again from your provider and re-enter it in Settings. Details: $detail"
+                } else {
+                    "Bad request (400): $detail"
+                }
+            }
             401, 403 -> "Invalid or unauthorized API key ($code): $detail"
             404 -> "Model or endpoint not found (404): $detail. Check base URL and model name."
             429 -> "Rate limited (429): $detail"

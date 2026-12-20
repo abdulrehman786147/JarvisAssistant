@@ -223,6 +223,7 @@ fun SettingsScreen(
                             language = settings.language,
                             autoSpeak = autoSpeak,
                             autoStartService = autoStart,
+                            darkMode = settings.darkMode,
                             availableModels = settings.availableModels
                         )
                         viewModel.saveSettings(draft)
@@ -254,6 +255,7 @@ fun SettingsScreen(
                             language = settings.language,
                             autoSpeak = autoSpeak,
                             autoStartService = autoStart,
+                            darkMode = settings.darkMode,
                             availableModels = settings.availableModels
                         )
                         viewModel.testConnection(draft)

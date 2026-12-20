@@ -8,13 +8,20 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -140,7 +147,7 @@ fun AtomLogo(modifier: Modifier = Modifier, logoSize: Dp = 28.dp) {
  * Glowing neon sphere with waveform lines on both sides, like the hero artwork.
  */
 @Composable
-fun JarvisOrb(modifier: Modifier = Modifier) {
+fun JarvisOrb(modifier: Modifier = Modifier, orbHeight: Dp = 205.dp) {
     val transition = rememberInfiniteTransition(label = "orb")
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -154,7 +161,7 @@ fun JarvisOrb(modifier: Modifier = Modifier) {
         animationSpec = infiniteRepeatable(tween(2300, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "orbPulse"
     )
-    Canvas(modifier = modifier.fillMaxWidth().height(168.dp)) {
+    Canvas(modifier = modifier.fillMaxWidth().height(orbHeight)) {
         val cx = size.width / 2f
         val cy = size.height / 2f
         val r = size.height * 0.30f * pulse
@@ -267,5 +274,96 @@ fun JarvisOrb(modifier: Modifier = Modifier) {
                 alpha = 0.85f
             )
         }
+    }
+}
+
+/**
+ * Large circular glowing microphone button ("Tap to speak").
+ * Has a soft pulsing neon aura and a cyan→purple gradient disc.
+ */
+@Composable
+fun GlowingMicButton(
+    isListening: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    buttonSize: Dp = 92.dp
+) {
+    val transition = rememberInfiniteTransition(label = "micGlow")
+    val pulse by transition.animateFloat(
+        initialValue = if (isListening) 0.88f else 0.78f,
+        targetValue = if (isListening) 1.18f else 1.02f,
+        animationSpec = infiniteRepeatable(
+            tween(durationMillis = if (isListening) 650 else 1800, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "micPulse"
+    )
+    Box(
+        modifier = modifier
+            .size(buttonSize)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = this.size.width / 2f
+            val cy = this.size.height / 2f
+            val maxR = this.size.minDimension / 2f
+            val center = Offset(cx, cy)
+
+            // Pulsing outer aura
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0x7722D3EE),
+                        Color(0x558B5CF6),
+                        Color(0x33EC4899),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = maxR * pulse
+                ),
+                radius = maxR * pulse,
+                center = center
+            )
+
+            // Outer decorative ring
+            drawCircle(
+                color = Color(0xFF67E8F9).copy(alpha = 0.55f),
+                radius = maxR * 0.88f,
+                center = center,
+                style = Stroke(width = 1.3.dp.toPx())
+            )
+
+            // Inner glowing gradient disc
+            drawCircle(
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0xFF22D3EE), Color(0xFF6366F1), Color(0xFFA855F7)),
+                    start = Offset(cx - maxR, cy - maxR),
+                    end = Offset(cx + maxR, cy + maxR)
+                ),
+                radius = maxR * 0.62f,
+                center = center
+            )
+
+            // Soft top highlight on the disc
+            drawCircle(
+                color = Color.White.copy(alpha = 0.25f),
+                radius = maxR * 0.34f,
+                center = Offset(cx - maxR * 0.16f, cy - maxR * 0.22f)
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.35f),
+                radius = maxR * 0.62f,
+                center = center,
+                style = Stroke(width = 1.dp.toPx())
+            )
+        }
+
+        Icon(
+            imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+            contentDescription = if (isListening) "Stop listening" else "Tap to speak",
+            tint = Color.White,
+            modifier = Modifier.size(buttonSize * 0.32f)
+        )
     }
 }
