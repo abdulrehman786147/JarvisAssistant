@@ -151,6 +151,13 @@ Notes:
 
 ---
 
+## Auto model selection & automatic fallback
+
+- **Paste API key → model auto-selects:** On the Settings screen, when the API key is entered (e.g. `AIza...` for Gemini or `sk-...` for OpenAI-compatible), Jarvis auto-detects the provider/base URL, fetches the live list of chat models for that key, picks the best one (newest stable Flash/mini model first), saves it, and stores the rest as an ordered fallback chain. You can also tap **Auto** next to Model Name to re-run detection manually.
+- **Busy / overloaded model → next model automatically:** Every request tries the selected model first. If it returns 429 (rate limit), 404 (model unavailable), 5xx (server error/overloaded), or times out, Jarvis automatically tries the next model in the chain (up to 5 attempts). The model that answered becomes the new active model and the switch is shown in Settings/status.
+
+---
+
 ## First-run setup
 
 1. Open Jarvis.
