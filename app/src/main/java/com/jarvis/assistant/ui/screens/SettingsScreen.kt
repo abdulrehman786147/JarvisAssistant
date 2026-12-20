@@ -216,15 +216,12 @@ fun SettingsScreen(
             Row {
                 Button(
                     onClick = {
-                        val draft = JarvisSettings(
+                        val draft = settings.copy(
                             apiKey = apiKey,
                             baseUrl = baseUrl,
                             modelName = modelName,
-                            language = settings.language,
                             autoSpeak = autoSpeak,
-                            autoStartService = autoStart,
-                            darkMode = settings.darkMode,
-                            availableModels = settings.availableModels
+                            autoStartService = autoStart
                         )
                         viewModel.saveSettings(draft)
                         Toast.makeText(context, "Settings saved", Toast.LENGTH_SHORT).show()
@@ -248,15 +245,12 @@ fun SettingsScreen(
                             Toast.makeText(context, "Model name is empty.", Toast.LENGTH_LONG).show()
                             return@Button
                         }
-                        val draft = JarvisSettings(
+                        val draft = settings.copy(
                             apiKey = apiKey,
                             baseUrl = baseUrl,
                             modelName = modelName,
-                            language = settings.language,
                             autoSpeak = autoSpeak,
-                            autoStartService = autoStart,
-                            darkMode = settings.darkMode,
-                            availableModels = settings.availableModels
+                            autoStartService = autoStart
                         )
                         viewModel.testConnection(draft)
                     },

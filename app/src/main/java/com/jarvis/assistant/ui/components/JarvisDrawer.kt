@@ -45,37 +45,47 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** Every entry in the side drawer navigates to its own screen. */
+enum class DrawerSection(val title: String) {
+    NEW_CHAT("New Chat"),
+    SETTINGS("Settings & Permissions"),
+    PROFILE("Profile & Account"),
+    PRIVACY("Privacy & Security"),
+    WORKSPACES("Saved Workspaces"),
+    USAGE("Usage & Insights"),
+    VOICE("Voice & Audio Settings"),
+    INTEGRATIONS("Connected Integrations"),
+    HELP("Help & Support")
+}
+
 private data class DrawerEntry(
-    val title: String,
-    val icon: ImageVector,
-    val opensSettings: Boolean = false,
-    val highlighted: Boolean = false
+    val section: DrawerSection,
+    val icon: ImageVector
 )
 
 /**
- * Contents of the left navigation drawer matching the redesigned Jarvis space theme:
- * centered atom logo + "JARVIS AI" header, menu list with "Settings & Permissions"
+ * Contents of the left navigation drawer matching the Jarvis space theme:
+ * centered atom logo + "JARVIS AI" header, menu list with the active item
  * highlighted, a Dark Mode switch and a copyright footer.
  */
 @Composable
 fun JarvisDrawerContent(
+    current: DrawerSection?,
     darkMode: Boolean,
     onDarkModeChange: (Boolean) -> Unit,
     onClose: () -> Unit,
-    onNewChat: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOtherItem: (String) -> Unit
+    onSelect: (DrawerSection) -> Unit
 ) {
     val entries = listOf(
-        DrawerEntry("New Chat", Icons.Filled.Chat),
-        DrawerEntry("Settings & Permissions", Icons.Filled.Settings, opensSettings = true, highlighted = true),
-        DrawerEntry("Profile & Account", Icons.Filled.Person, opensSettings = true),
-        DrawerEntry("Privacy & Security", Icons.Filled.Lock, opensSettings = true),
-        DrawerEntry("Saved Workspaces", Icons.Filled.Folder),
-        DrawerEntry("Usage & Insights", Icons.Filled.BarChart),
-        DrawerEntry("Voice & Audio Settings", Icons.Filled.Mic, opensSettings = true),
-        DrawerEntry("Connected Integrations", Icons.Filled.Link),
-        DrawerEntry("Help & Support", Icons.Filled.Help)
+        DrawerEntry(DrawerSection.NEW_CHAT, Icons.Filled.Chat),
+        DrawerEntry(DrawerSection.SETTINGS, Icons.Filled.Settings),
+        DrawerEntry(DrawerSection.PROFILE, Icons.Filled.Person),
+        DrawerEntry(DrawerSection.PRIVACY, Icons.Filled.Lock),
+        DrawerEntry(DrawerSection.WORKSPACES, Icons.Filled.Folder),
+        DrawerEntry(DrawerSection.USAGE, Icons.Filled.BarChart),
+        DrawerEntry(DrawerSection.VOICE, Icons.Filled.Mic),
+        DrawerEntry(DrawerSection.INTEGRATIONS, Icons.Filled.Link),
+        DrawerEntry(DrawerSection.HELP, Icons.Filled.Help)
     )
 
     Column(
@@ -170,15 +180,13 @@ fun JarvisDrawerContent(
                 .padding(vertical = 8.dp)
         ) {
             entries.forEach { entry ->
+                val selected = entry.section == current ||
+                    (current == null && entry.section == DrawerSection.SETTINGS)
                 DrawerItemRow(
-                    entry = entry,
-                    onClick = {
-                        when {
-                            entry.title == "New Chat" -> onNewChat()
-                            entry.opensSettings -> onOpenSettings()
-                            else -> onOtherItem(entry.title)
-                        }
-                    }
+                    title = entry.section.title,
+                    icon = entry.icon,
+                    selected = selected,
+                    onClick = { onSelect(entry.section) }
                 )
             }
         }
@@ -239,11 +247,12 @@ fun JarvisDrawerContent(
 
 @Composable
 private fun DrawerItemRow(
-    entry: DrawerEntry,
+    title: String,
+    icon: ImageVector,
+    selected: Boolean,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(12.dp)
-    val selected = entry.highlighted
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -267,14 +276,14 @@ private fun DrawerItemRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = entry.icon,
+            imageVector = icon,
             contentDescription = null,
             tint = if (selected) Color(0xFF67E8F9) else Color(0xFF93A4BE),
             modifier = Modifier.size(19.dp)
         )
         Spacer(Modifier.width(12.dp))
         Text(
-            text = entry.title,
+            text = title,
             color = if (selected) Color.White else Color(0xFFCBD5E1),
             fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal

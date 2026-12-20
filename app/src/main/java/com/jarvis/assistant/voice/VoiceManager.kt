@@ -24,6 +24,8 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     @Volatile private var ttsReady = false
     @Volatile private var pendingSpeak: String? = null
     @Volatile private var pendingLang: String? = null
+    @Volatile private var pendingPitch: Float = 1.15f
+    @Volatile private var pendingRate: Float = 1.08f
 
     var onStateChanged: ((ListenState) -> Unit)? = null
     var onPartialResult: ((String) -> Unit)? = null
@@ -64,18 +66,20 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             if (!pending.isNullOrBlank()) {
                 pendingSpeak = null
                 pendingLang = null
-                speak(pending, lang)
+                speak(pending, lang, pendingPitch, pendingRate)
             }
         } else {
             Log.e(TAG, "TTS init failed with status=$status")
         }
     }
 
-    fun speak(text: String, languageTag: String?) {
+    fun speak(text: String, languageTag: String?, pitch: Float = 1.15f, rate: Float = 1.08f) {
         if (text.isBlank()) return
         if (!ttsReady) {
             pendingSpeak = text
             pendingLang = languageTag
+            pendingPitch = pitch
+            pendingRate = rate
             return
         }
         val engine = tts ?: return
@@ -99,7 +103,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             }
         }
         // Sweet, feminine, slightly fast voice for Jarvis
-        applySweetVoice(engine, usedLocale)
+        applySweetVoice(engine, usedLocale, pitch.coerceIn(0.6f, 1.8f), rate.coerceIn(0.5f, 2.0f))
         mainHandler.post { onStateChanged?.invoke(ListenState.SPEAKING) }
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_utterance_${System.currentTimeMillis()}")
     }
@@ -108,10 +112,10 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
      * Picks the most feminine/sweet sounding voice available for the locale
      * (e.g. Google TTS "female" voices / names containing sfg) and tunes pitch/rate.
      */
-    private fun applySweetVoice(engine: TextToSpeech, locale: Locale) {
+    private fun applySweetVoice(engine: TextToSpeech, locale: Locale, pitch: Float, rate: Float) {
         try {
-            engine.setPitch(1.15f)
-            engine.setSpeechRate(1.08f)
+            engine.setPitch(pitch)
+            engine.setSpeechRate(rate)
             val voices = engine.voices ?: return
             val matching = voices.filter {
                 it.locale.language.equals(locale.language, ignoreCase = true)

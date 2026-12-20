@@ -1,0 +1,878 @@
+package com.jarvis.assistant.ui.screens
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.MainViewModel
+import com.jarvis.assistant.accessibility.JarvisAccessibilityService
+import com.jarvis.assistant.data.ChatRole
+import com.jarvis.assistant.ui.components.JarvisSectionCard
+import com.jarvis.assistant.ui.components.JarvisSubScreen
+import com.jarvis.assistant.voice.ListenState
+
+// ---------------------------------------------------------------------------
+// Shared helper visuals
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun InfoLine(
+    label: String,
+    value: String,
+    valueColor: Color = Color(0xFFE2E8F0)
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = Color(0xFF93A4BE),
+            fontSize = 13.sp,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = value,
+            color = valueColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End
+        )
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = Color(0xFFE2E8F0), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = Color(0xFF93A4BE), fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Color(0xFF22D3EE),
+                uncheckedThumbColor = Color(0xFF94A3B8),
+                uncheckedTrackColor = Color(0xFF1E293B),
+                uncheckedBorderColor = Color(0xFF334155)
+            )
+        )
+    }
+}
+
+private fun providerLabel(baseUrl: String): String =
+    if (baseUrl.contains("googleapis.com")) "Google Gemini" else "OpenAI-compatible"
+
+private fun maskKey(key: String): String {
+    val k = key.trim()
+    if (k.isBlank()) return "Not set"
+    return if (k.length <= 8) "••••" else k.take(4) + "••••" + k.takeLast(4)
+}
+
+// ---------------------------------------------------------------------------
+// Profile & Account
+// ---------------------------------------------------------------------------
+
+@Composable
+fun ProfileScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val settings = uiState.settings
+    val context = LocalContext.current
+
+    var name by remember(settings.profileName) { mutableStateOf(settings.profileName) }
+    var nickname by remember(settings.profileNickname) { mutableStateOf(settings.profileNickname) }
+
+    JarvisSubScreen(title = "Profile", onBack = onBack) {
+        JarvisSectionCard("Your Profile") {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Your name") },
+                placeholder = { Text("e.g. Ali") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = nickname,
+                onValueChange = { nickname = it },
+                label = { Text("What should Jarvis call you?") },
+                placeholder = { Text("e.g. jaan, babu, sweetheart") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    viewModel.updateProfile(name, nickname)
+                    Toast.makeText(context, "Profile saved", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Save Profile") }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Account & Connection") {
+            InfoLine(
+                "Status",
+                if (settings.isConfigured()) "Connected" else "Not configured",
+                if (settings.isConfigured()) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            InfoLine("Provider", providerLabel(settings.baseUrl))
+            InfoLine("Active model", settings.modelName.ifBlank { "—" })
+            InfoLine("API key", maskKey(settings.apiKey))
+            InfoLine("Fallback models", settings.availableModels.size.toString())
+            InfoLine("Response language", settings.languageDisplayName())
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Your Jarvis") {
+            Text(
+                text = "Jarvis aapki caring AI girlfriend aur phone assistant hai — sweet, playful aur hamesha aapki baat maanti hai. " +
+                    "Jo naam aap upar set karengi/karoge, woh baaton me pyar se use karegi.",
+                color = Color(0xFFB6C4DA),
+                fontSize = 13.sp,
+                lineHeight = 19.sp
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Privacy & Security
+// ---------------------------------------------------------------------------
+
+@Composable
+fun PrivacySecurityScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val settings = uiState.settings
+    val context = LocalContext.current
+
+    JarvisSubScreen(title = "Privacy", onBack = onBack) {
+        JarvisSectionCard("Data & Storage") {
+            Text(
+                text = "Chat history, personal memories and saved workspaces are stored encrypted on this device only (Android EncryptedSharedPreferences). " +
+                    "Data leaves the phone only as the messages sent to your chosen AI provider to generate a reply.",
+                color = Color(0xFFB6C4DA),
+                fontSize = 13.sp,
+                lineHeight = 19.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            SwitchRow(
+                title = "Personal memory",
+                subtitle = "Let Jarvis remember your name, likes, dates and promises.",
+                checked = settings.memoryEnabled,
+                onCheckedChange = { viewModel.setMemoryEnabled(it) }
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (settings.memoryEnabled) {
+                    "ON: saved facts are sent with each request so Jarvis remembers you."
+                } else {
+                    "OFF: saved facts are kept but not used, and new facts are not saved."
+                },
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Stored on this device") {
+            InfoLine(
+                "Chat messages saved",
+                uiState.messages.count { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }.toString()
+            )
+            InfoLine("Personal facts remembered", uiState.memories.size.toString())
+            InfoLine("Saved workspaces", uiState.workspaces.size.toString())
+            InfoLine("API key", if (settings.apiKey.isBlank()) "Not saved" else "Encrypted on device")
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Clear data") {
+            Button(
+                onClick = {
+                    viewModel.clearMemory()
+                    Toast.makeText(context, "Chat history & personal memory cleared", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Clear chat history & memory") }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    viewModel.clearApiKey()
+                    Toast.makeText(context, "API key removed from device", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Remove API key from device") }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Permissions") {
+            InfoLine(
+                "Microphone",
+                if (uiState.micPermissionGranted) "Granted" else "Not granted",
+                if (uiState.micPermissionGranted) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            InfoLine(
+                "Accessibility (screen automation)",
+                if (uiState.accessibilityEnabled) "Enabled" else "Disabled",
+                if (uiState.accessibilityEnabled) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { JarvisAccessibilityService.openAccessibilitySettings(context) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Open Accessibility Settings") }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Safety: Accessibility is used only for actions you ask for (open apps, tap text, scroll, back/home, read screen). " +
+                    "No payments, messages or destructive actions are done without your explicit request.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Voice & Audio Settings
+// ---------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VoiceAudioScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val settings = uiState.settings
+
+    var languageExpanded by remember { mutableStateOf(false) }
+    var pitch by remember(settings.voicePitch) { mutableStateOf(settings.voicePitch) }
+    var rate by remember(settings.voiceRate) { mutableStateOf(settings.voiceRate) }
+
+    JarvisSubScreen(title = "Voice", onBack = onBack) {
+        JarvisSectionCard("Voice Replies") {
+            SwitchRow(
+                title = "Automatically speak replies",
+                subtitle = "Jarvis reads her replies aloud in a sweet female voice.",
+                checked = settings.autoSpeak,
+                onCheckedChange = { viewModel.updateVoiceSettings(autoSpeak = it) }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Agar device par female voice pack ho to Jarvis sabse sweet ladki wali voice chunti hai; " +
+                    "warna device ki default voice par fallback ho jata hai.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Voice Tuning") {
+            Text("Pitch: ${"%.2f".format(pitch)}", color = Color(0xFFE2E8F0), fontSize = 13.sp)
+            Slider(
+                value = pitch,
+                onValueChange = { pitch = it },
+                valueRange = 0.7f..1.6f,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text("Speed: ${"%.2f".format(rate)}", color = Color(0xFFE2E8F0), fontSize = 13.sp)
+            Slider(
+                value = rate,
+                onValueChange = { rate = it },
+                valueRange = 0.6f..1.6f,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    viewModel.updateVoiceSettings(pitch = pitch, rate = rate)
+                    viewModel.testVoice()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Save & Play Test Voice") }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Language") {
+            ExposedDropdownMenuBox(
+                expanded = languageExpanded,
+                onExpandedChange = { languageExpanded = !languageExpanded }
+            ) {
+                OutlinedTextField(
+                    value = settings.languageDisplayName(),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Response & voice language") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = languageExpanded) },
+                    modifier = Modifier
+                        .menuAnchor()
+                        .fillMaxWidth()
+                )
+                ExposedDropdownMenu(
+                    expanded = languageExpanded,
+                    onDismissRequest = { languageExpanded = false }
+                ) {
+                    listOf(
+                        "auto" to "Auto (detect user's language)",
+                        "ur" to "Urdu",
+                        "en" to "English",
+                        "hi" to "Hindi",
+                        "ar" to "Arabic"
+                    ).forEach { (code, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                viewModel.setLanguage(code)
+                                languageExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Speech-to-Text (listening) aur Text-to-Speech (speaking) dono isi language ko follow karte hain. " +
+                    "Missing voice pack ho to Android Settings → Languages & input → Text-to-speech output me install karein.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Voice Engine") {
+            InfoLine(
+                "State",
+                when (uiState.listenState) {
+                    ListenState.IDLE -> "Ready"
+                    ListenState.LISTENING -> "Listening"
+                    ListenState.THINKING -> "Thinking"
+                    ListenState.SPEAKING -> "Speaking"
+                    ListenState.ERROR -> "Error"
+                }
+            )
+            InfoLine("Saved pitch", "%.2f".format(settings.voicePitch))
+            InfoLine("Saved speed", "%.2f".format(settings.voiceRate))
+            InfoLine("Auto-speak", if (settings.autoSpeak) "On" else "Off")
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { viewModel.testVoice() },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Test Current Voice") }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Saved Workspaces
+// ---------------------------------------------------------------------------
+
+@Composable
+fun WorkspacesScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+
+    var title by remember { mutableStateOf("") }
+    var prompt by remember { mutableStateOf("") }
+
+    JarvisSubScreen(title = "Workspaces", onBack = onBack) {
+        JarvisSectionCard("Add Workspace") {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Workspace name") },
+                placeholder = { Text("e.g. Free Fire mode") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = prompt,
+                onValueChange = { prompt = it },
+                label = { Text("Command / prompt") },
+                placeholder = { Text("e.g. Free Fire kholo") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 2
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    viewModel.addWorkspace(title, prompt)
+                    title = ""
+                    prompt = ""
+                    Toast.makeText(context, "Workspace saved", Toast.LENGTH_SHORT).show()
+                },
+                enabled = prompt.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Save Workspace") }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Save your repeated commands here — tap \"Run in Chat\" and Jarvis turant use kar legi.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Saved Workspaces (${uiState.workspaces.size})") {
+            if (uiState.workspaces.isEmpty()) {
+                Text(
+                    text = "Abhi koi workspace save nahi hai. Upar se pehla workspace add karein — jaise \"Free Fire mode\".",
+                    color = Color(0xFF93A4BE),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            } else {
+                uiState.workspaces.forEachIndexed { index, ws ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF111D37)),
+                        border = BorderStroke(1.dp, Color(0xFF24345C))
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                text = ws.title,
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = ws.prompt,
+                                color = Color(0xFF93A4BE),
+                                fontSize = 12.sp
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = {
+                                        viewModel.runWorkspace(index)
+                                        onBack()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Run in Chat") }
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.deleteWorkspace(index)
+                                        Toast.makeText(context, "Workspace deleted", Toast.LENGTH_SHORT).show()
+                                    }
+                                ) { Text("Delete") }
+                            }
+                        }
+                    }
+                    if (index != uiState.workspaces.lastIndex) Spacer(Modifier.height(8.dp))
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Usage & Insights
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun StatTile(
+    label: String,
+    value: Int,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF111D37)),
+        border = BorderStroke(1.dp, Color(0xFF24345C))
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                text = value.toString(),
+                color = Color(0xFF67E8F9),
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = label,
+                color = Color(0xFF93A4BE),
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+@Composable
+fun UsageInsightsScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val settings = uiState.settings
+    val context = LocalContext.current
+
+    JarvisSubScreen(title = "Usage", onBack = onBack) {
+        JarvisSectionCard("Activity Overview") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StatTile("Messages sent", uiState.usage.userMessages, Modifier.weight(1f))
+                StatTile("Jarvis replies", uiState.usage.assistantReplies, Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StatTile("Chats started", uiState.usage.chatsStarted, Modifier.weight(1f))
+                StatTile("Actions done", uiState.usage.actionsPerformed, Modifier.weight(1f))
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Memory & Content") {
+            InfoLine("Personal facts remembered", uiState.memories.size.toString())
+            InfoLine("Saved workspaces", uiState.workspaces.size.toString())
+            InfoLine(
+                "Chat history stored",
+                uiState.messages.count { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }.toString()
+            )
+            InfoLine("Personal memory", if (settings.memoryEnabled) "Enabled" else "Disabled")
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Current AI Setup") {
+            InfoLine("Provider", providerLabel(settings.baseUrl))
+            InfoLine("Active model", settings.modelName.ifBlank { "—" })
+            InfoLine("Fallback models", settings.availableModels.size.toString())
+            InfoLine(
+                "Connection",
+                if (settings.isConfigured()) "Configured" else "Not configured",
+                if (settings.isConfigured()) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            InfoLine("Response language", settings.languageDisplayName())
+            InfoLine("Auto-speak", if (settings.autoSpeak) "On" else "Off")
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        OutlinedButton(
+            onClick = {
+                viewModel.resetUsageStats()
+                Toast.makeText(context, "Usage stats reset", Toast.LENGTH_SHORT).show()
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Reset usage stats") }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Connected Integrations
+// ---------------------------------------------------------------------------
+
+@Composable
+fun IntegrationsScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit,
+    onRequestMicPermission: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val settings = uiState.settings
+    val context = LocalContext.current
+
+    JarvisSubScreen(title = "Integrations", onBack = onBack) {
+        JarvisSectionCard("AI Provider") {
+            InfoLine(
+                "Status",
+                if (settings.isConfigured()) "Connected" else "Not configured",
+                if (settings.isConfigured()) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            InfoLine("Provider", providerLabel(settings.baseUrl))
+            InfoLine("Model", settings.modelName.ifBlank { "—" })
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { viewModel.testConnection(settings) },
+                    enabled = !uiState.isTestingConnection,
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (uiState.isTestingConnection) "Testing..." else "Test Connection") }
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.weight(1f)
+                ) { Text("Open Settings") }
+            }
+            uiState.testResult?.let { result ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = result,
+                    color = if (result.startsWith("✅")) Color(0xFF8BC34A) else Color(0xFFFF8A80),
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Phone Automation (Accessibility)") {
+            InfoLine(
+                "Status",
+                if (uiState.accessibilityEnabled) "Enabled" else "Disabled",
+                if (uiState.accessibilityEnabled) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { JarvisAccessibilityService.openAccessibilitySettings(context) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (uiState.accessibilityEnabled) "Accessibility Settings" else "Enable Accessibility") }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Jab ON ho to Jarvis apps khol sakti hai, text par tap kar sakti hai, scroll/back/home kar sakti hai aur screen padh sakti hai.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Microphone & Voice") {
+            InfoLine(
+                "Microphone permission",
+                if (uiState.micPermissionGranted) "Granted" else "Not granted",
+                if (uiState.micPermissionGranted) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onRequestMicPermission,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (uiState.micPermissionGranted) "Microphone Already Allowed" else "Allow Microphone") }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Background Service") {
+            SwitchRow(
+                title = "Start service on app launch",
+                checked = settings.autoStartService,
+                onCheckedChange = {
+                    viewModel.saveSettings(settings.copy(autoStartService = it))
+                    if (it) viewModel.startService() else viewModel.stopService()
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { viewModel.startService() },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Start Now") }
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = { viewModel.stopService() },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Stop") }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Browser & Web Actions") {
+            SwitchRow(
+                title = "Allow Jarvis to open websites",
+                subtitle = "e.g. weather, web search, YouTube search",
+                checked = settings.allowUrlActions,
+                onCheckedChange = { viewModel.setUrlActionsEnabled(it) }
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "OFF karne par Jarvis koi bhi link ya web search nahi khol payegi, lekin apps aur baqi actions kaam karte rahenge.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Help & Support
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun HelpTip(title: String, text: String) {
+    Column(modifier = Modifier.padding(vertical = 5.dp)) {
+        Text(title, color = Color(0xFFE2E8F0), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(text, color = Color(0xFF93A4BE), fontSize = 12.sp, lineHeight = 18.sp)
+    }
+}
+
+@Composable
+fun HelpSupportScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsState()
+
+    JarvisSubScreen(title = "Help", onBack = onBack) {
+        JarvisSectionCard("How to use Jarvis") {
+            HelpTip("🎤 Bol kar baat karein", "Home par \"Tap to speak\" ya glowing mic dabayein, phir apni baat bolein.")
+            HelpTip("⌨️ Type karein", "Neeche input bar me likh kar Send dabayein.")
+            HelpTip("☰ Menu", "Top-left menu se profile, voice, privacy, workspaces, usage aur integrations kholein.")
+            HelpTip("💾 Memory", "Apni personal baatein bataein — Jarvis unhein yaad rakhegi (Privacy screen se ON/OFF kar sakte hain).")
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Example Commands") {
+            listOf(
+                "Free Fire kholo",
+                "WhatsApp kholo",
+                "mujhe funny cats dikhao",
+                "meri screen padho",
+                "mera naam Ali hai",
+                "mujhe neend aa rahi hai"
+            ).forEach { example ->
+                Text(
+                    text = "•  $example",
+                    color = Color(0xFFB6C4DA),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 3.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Troubleshooting") {
+            HelpTip(
+                "400 / Bad request error",
+                "Aksar API key ghalat ya expired hoti hai. Settings me key dobara copy karein aur Test Connection dabayein. " +
+                    "Agar model koi naya field na samajhe to app khud bina optional fields ke retry karti hai."
+            )
+            HelpTip(
+                "Jarvis bolti nahi",
+                "Voice & Audio Settings me \"Automatically speak replies\" ON karein aur \"Test Current Voice\" dabayein. " +
+                    "Android Settings → Text-to-speech output me voice pack install karein."
+            )
+            HelpTip(
+                "Actions kaam nahi karte",
+                "Connected Integrations se Accessibility enable karein. Screen padhne aur apps kholne ke liye yeh zaroori hai."
+            )
+            HelpTip(
+                "No internet / timeout",
+                "Internet check karein. Busy ya rate-limited model par Jarvis automatically agla available model try karti hai."
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("Quick Test") {
+            Button(
+                onClick = { viewModel.testConnection(uiState.settings) },
+                enabled = !uiState.isTestingConnection,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (uiState.isTestingConnection) "Testing..." else "Test AI Connection") }
+            uiState.testResult?.let { result ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = result,
+                    color = if (result.startsWith("✅")) Color(0xFF8BC34A) else Color(0xFFFF8A80),
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("About") {
+            InfoLine("App", "Jarvis Assistant")
+            InfoLine("Version", "1.0.0")
+            InfoLine("Persona", "Sweet AI girlfriend + assistant")
+            InfoLine("Memory", "Encrypted on-device")
+            InfoLine("Built with", "Jetpack Compose")
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Jarvis AI © 2026",
+                color = Color(0xFF64748B),
+                fontSize = 11.sp,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}

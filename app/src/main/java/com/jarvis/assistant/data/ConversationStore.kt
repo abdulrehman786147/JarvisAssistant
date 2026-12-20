@@ -7,6 +7,20 @@ import androidx.security.crypto.MasterKey
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 
+/** A saved command/prompt the user can re-run from the Saved Workspaces screen. */
+data class SavedWorkspace(
+    val title: String = "",
+    val prompt: String = ""
+)
+
+/** Lifetime local usage counters shown in Usage & Insights. */
+data class UsageStats(
+    val userMessages: Int = 0,
+    val assistantReplies: Int = 0,
+    val chatsStarted: Int = 0,
+    val actionsPerformed: Int = 0
+)
+
 /**
  * Persists chat history and personal memories (facts Jarvis learns about the user)
  * encrypted on-device, so Jarvis remembers everything across app restarts.
@@ -67,6 +81,52 @@ class ConversationStore(context: Context) {
         facts.forEach { addMemory(it) }
     }
 
+    fun loadWorkspaces(): List<SavedWorkspace> {
+        val json = prefs.getString(KEY_WORKSPACES, null) ?: return emptyList()
+        return try {
+            val type = object : TypeToken<List<SavedWorkspace>>() {}.type
+            gson.fromJson<List<SavedWorkspace>>(json, type) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveWorkspaces(workspaces: List<SavedWorkspace>) {
+        prefs.edit().putString(KEY_WORKSPACES, gson.toJson(workspaces.takeLast(MAX_WORKSPACES))).apply()
+    }
+
+    fun loadUsage(): UsageStats = UsageStats(
+        userMessages = prefs.getInt(KEY_USAGE_USER, 0),
+        assistantReplies = prefs.getInt(KEY_USAGE_ASSISTANT, 0),
+        chatsStarted = prefs.getInt(KEY_USAGE_CHATS, 0),
+        actionsPerformed = prefs.getInt(KEY_USAGE_ACTIONS, 0)
+    )
+
+    fun incrementUserMessages() {
+        prefs.edit().putInt(KEY_USAGE_USER, loadUsage().userMessages + 1).apply()
+    }
+
+    fun incrementAssistantReplies() {
+        prefs.edit().putInt(KEY_USAGE_ASSISTANT, loadUsage().assistantReplies + 1).apply()
+    }
+
+    fun incrementChatsStarted() {
+        prefs.edit().putInt(KEY_USAGE_CHATS, loadUsage().chatsStarted + 1).apply()
+    }
+
+    fun incrementActionsPerformed() {
+        prefs.edit().putInt(KEY_USAGE_ACTIONS, loadUsage().actionsPerformed + 1).apply()
+    }
+
+    fun resetUsage() {
+        prefs.edit()
+            .remove(KEY_USAGE_USER)
+            .remove(KEY_USAGE_ASSISTANT)
+            .remove(KEY_USAGE_CHATS)
+            .remove(KEY_USAGE_ACTIONS)
+            .apply()
+    }
+
     fun clearAll() {
         prefs.edit().remove(KEY_MESSAGES).remove(KEY_MEMORIES).apply()
     }
@@ -74,8 +134,14 @@ class ConversationStore(context: Context) {
     companion object {
         private const val KEY_MESSAGES = "chat_messages"
         private const val KEY_MEMORIES = "personal_memories"
+        private const val KEY_WORKSPACES = "saved_workspaces"
+        private const val KEY_USAGE_USER = "usage_user_messages"
+        private const val KEY_USAGE_ASSISTANT = "usage_assistant_replies"
+        private const val KEY_USAGE_CHATS = "usage_chats_started"
+        private const val KEY_USAGE_ACTIONS = "usage_actions_performed"
         private const val MAX_MESSAGES = 60
         private const val MAX_MEMORIES = 40
+        private const val MAX_WORKSPACES = 30
 
         @Volatile
         private var INSTANCE: ConversationStore? = null

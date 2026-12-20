@@ -38,6 +38,12 @@ class SettingsStore(context: Context) {
             autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
             autoStartService = prefs.getBoolean(KEY_AUTO_START, false),
             darkMode = prefs.getBoolean(KEY_DARK_MODE, true),
+            profileName = prefs.getString(KEY_PROFILE_NAME, "") ?: "",
+            profileNickname = prefs.getString(KEY_PROFILE_NICKNAME, "") ?: "",
+            voicePitch = prefs.getFloat(KEY_VOICE_PITCH, 1.15f),
+            voiceRate = prefs.getFloat(KEY_VOICE_RATE, 1.08f),
+            memoryEnabled = prefs.getBoolean(KEY_MEMORY_ENABLED, true),
+            allowUrlActions = prefs.getBoolean(KEY_URL_ACTIONS, true),
             availableModels = (prefs.getString(KEY_AVAILABLE_MODELS, "") ?: "")
                 .split("\n")
                 .map { it.trim() }
@@ -54,6 +60,12 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_AUTO_SPEAK, settings.autoSpeak)
             .putBoolean(KEY_AUTO_START, settings.autoStartService)
             .putBoolean(KEY_DARK_MODE, settings.darkMode)
+            .putString(KEY_PROFILE_NAME, settings.profileName)
+            .putString(KEY_PROFILE_NICKNAME, settings.profileNickname)
+            .putFloat(KEY_VOICE_PITCH, settings.voicePitch)
+            .putFloat(KEY_VOICE_RATE, settings.voiceRate)
+            .putBoolean(KEY_MEMORY_ENABLED, settings.memoryEnabled)
+            .putBoolean(KEY_URL_ACTIONS, settings.allowUrlActions)
             .putString(KEY_AVAILABLE_MODELS, settings.availableModels.joinToString("\n"))
             .apply()
         _settings.value = settings.copy(
@@ -75,6 +87,12 @@ class SettingsStore(context: Context) {
         private const val KEY_AUTO_SPEAK = "auto_speak"
         private const val KEY_AUTO_START = "auto_start"
         private const val KEY_DARK_MODE = "dark_mode"
+        private const val KEY_PROFILE_NAME = "profile_name"
+        private const val KEY_PROFILE_NICKNAME = "profile_nickname"
+        private const val KEY_VOICE_PITCH = "voice_pitch"
+        private const val KEY_VOICE_RATE = "voice_rate"
+        private const val KEY_MEMORY_ENABLED = "memory_enabled"
+        private const val KEY_URL_ACTIONS = "url_actions"
         private const val KEY_AVAILABLE_MODELS = "available_models"
 
         const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
@@ -99,6 +117,12 @@ data class JarvisSettings(
     val autoSpeak: Boolean = true,
     val autoStartService: Boolean = false,
     val darkMode: Boolean = true,
+    val profileName: String = "",
+    val profileNickname: String = "",
+    val voicePitch: Float = 1.15f,
+    val voiceRate: Float = 1.08f,
+    val memoryEnabled: Boolean = true,
+    val allowUrlActions: Boolean = true,
     // Ordered list of models available for this API key.
     // Used to auto-switch to the next model when the current one is rate-limited/overloaded.
     val availableModels: List<String> = emptyList()

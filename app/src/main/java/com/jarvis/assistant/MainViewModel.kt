@@ -15,7 +15,9 @@ import com.jarvis.assistant.data.ChatMessage
 import com.jarvis.assistant.data.ChatRole
 import com.jarvis.assistant.data.ConversationStore
 import com.jarvis.assistant.data.JarvisSettings
+import com.jarvis.assistant.data.SavedWorkspace
 import com.jarvis.assistant.data.SettingsStore
+import com.jarvis.assistant.data.UsageStats
 import com.jarvis.assistant.voice.ListenState
 import com.jarvis.assistant.voice.VoiceManager
 import kotlinx.coroutines.Job
@@ -42,7 +44,10 @@ data class UiState(
     val modelDetectionMessage: String? = null,
     val detectedBaseUrl: String? = null,
     val detectedModel: String? = null,
-    val detectedModels: List<String> = emptyList()
+    val detectedModels: List<String> = emptyList(),
+    val workspaces: List<SavedWorkspace> = emptyList(),
+    val memories: List<String> = emptyList(),
+    val usage: UsageStats = UsageStats()
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -97,6 +102,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshAccessibilityStatus()
         maybeAutoStartService()
         loadConversation()
+        refreshMemoryState()
+    }
+
+    private fun refreshMemoryState() {
+        _uiState.update {
+            it.copy(
+                workspaces = conversationStore.loadWorkspaces(),
+                memories = conversationStore.loadMemories(),
+                usage = conversationStore.loadUsage()
+            )
+        }
     }
 
     private fun loadConversation() {
@@ -116,11 +132,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         conversationStore.clearAll()
         _uiState.update { it.copy(messages = emptyList(), statusMessage = "Memory cleared.") }
         addSystemGreeting()
+        refreshMemoryState()
     }
 
     /** Starts a fresh chat (keeps persistent personal memories). */
     fun newChat() {
         voiceManager.stopSpeaking()
+        conversationStore.incrementChatsStarted()
         _uiState.update {
             it.copy(
                 messages = emptyList(),
@@ -131,11 +149,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         addSystemGreeting()
+        refreshMemoryState()
     }
 
     fun setDarkMode(enabled: Boolean) {
         settingsStore.save(settingsStore.read().copy(darkMode = enabled))
         _uiState.update { it.copy(statusMessage = if (enabled) "Dark mode on" else "Dark mode off") }
+    }
+
+    fun updateProfile(name: String, nickname: String) {
+        settingsStore.save(
+            settingsStore.read().copy(
+                profileName = name.trim(),
+                profileNickname = nickname.trim()
+            )
+        )
+        _uiState.update { it.copy(statusMessage = "Profile saved") }
+    }
+
+    fun updateVoiceSettings(autoSpeak: Boolean? = null, pitch: Float? = null, rate: Float? = null) {
+        val cur = settingsStore.read()
+        settingsStore.save(
+            cur.copy(
+                autoSpeak = autoSpeak ?: cur.autoSpeak,
+                voicePitch = pitch ?: cur.voicePitch,
+                voiceRate = rate ?: cur.voiceRate
+            )
+        )
+    }
+
+    fun testVoice() {
+        val s = settingsStore.read()
+        voiceManager.speak(
+            "Assalam o alaikum jaan! Main Jarvis hoon, tumhari pyari AI girlfriend. Kaisi ho tum?",
+            s.language,
+            s.voicePitch,
+            s.voiceRate
+        )
+    }
+
+    fun setMemoryEnabled(enabled: Boolean) {
+        settingsStore.save(settingsStore.read().copy(memoryEnabled = enabled))
+        _uiState.update { it.copy(statusMessage = if (enabled) "Personal memory ON" else "Personal memory OFF") }
+    }
+
+    fun setUrlActionsEnabled(enabled: Boolean) {
+        settingsStore.save(settingsStore.read().copy(allowUrlActions = enabled))
+        _uiState.update { it.copy(statusMessage = if (enabled) "Web actions ON" else "Web actions OFF") }
+    }
+
+    fun clearApiKey() {
+        settingsStore.save(settingsStore.read().copy(apiKey = "", availableModels = emptyList()))
+        _uiState.update {
+            it.copy(
+                detectedModel = null,
+                detectedModels = emptyList(),
+                detectedBaseUrl = null,
+                modelDetectionMessage = null,
+                testResult = null,
+                statusMessage = "API key removed from device."
+            )
+        }
+    }
+
+    fun addWorkspace(title: String, prompt: String) {
+        val p = prompt.trim()
+        if (p.isBlank()) return
+        val t = title.trim().ifBlank { "Workspace" }
+        val all = conversationStore.loadWorkspaces().toMutableList()
+        all.add(SavedWorkspace(title = t, prompt = p))
+        conversationStore.saveWorkspaces(all)
+        refreshMemoryState()
+    }
+
+    fun deleteWorkspace(index: Int) {
+        val all = conversationStore.loadWorkspaces().toMutableList()
+        if (index in all.indices) {
+            all.removeAt(index)
+            conversationStore.saveWorkspaces(all)
+            refreshMemoryState()
+        }
+    }
+
+    fun runWorkspace(index: Int) {
+        val ws = conversationStore.loadWorkspaces().getOrNull(index) ?: return
+        _uiState.update { it.copy(inputText = "") }
+        sendUserMessage(ws.prompt)
+    }
+
+    fun resetUsageStats() {
+        conversationStore.resetUsage()
+        refreshMemoryState()
     }
 
     private fun addSystemGreeting() {
@@ -335,7 +439,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 statusMessage = "Thinking..."
             )
         }
+        conversationStore.incrementUserMessages()
         persistMessages()
+        refreshMemoryState()
 
         if (!settings.isConfigured()) {
             val err = "API key is missing. Open Settings, paste your API key, set base URL/model, then tap Test Connection."
@@ -346,7 +452,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val history = _uiState.value.messages
-            val memories = conversationStore.loadMemories()
+            val memories = if (settings.memoryEnabled) conversationStore.loadMemories() else emptyList()
             when (val result = llmClient.send(settings, history, text, memories)) {
                 is LlmResult.Success -> {
                     applyModelSwitch(settings, result.modelUsed)
@@ -366,7 +472,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val actionName = action.action.lowercase()
 
         // Save personal facts the model wants to remember forever
-        if (!action.remember.isNullOrBlank()) {
+        if (!action.remember.isNullOrBlank() && settings.memoryEnabled) {
             conversationStore.addMemory(action.remember)
         }
 
@@ -375,8 +481,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "open_app", "click_text", "scroll", "back", "home", "read_screen" -> {
                 executeDeviceAction(actionName, action.target)
             }
-            "open_url" -> openUrl(action.target)
+            "open_url" -> if (settings.allowUrlActions) {
+                openUrl(action.target)
+            } else {
+                ActionResult(false, "Browser/web actions are turned off in Connected Integrations.")
+            }
             else -> null
+        }
+
+        if (actionResult != null) {
+            conversationStore.incrementActionsPerformed()
         }
 
         val finalReply = when {
@@ -410,7 +524,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (settings.autoSpeak) {
             val speakLang = action.language?.let { bcpToShort(it) } ?: settings.language
-            voiceManager.speak(finalReply, speakLang)
+            voiceManager.speak(finalReply, speakLang, settings.voicePitch, settings.voiceRate)
         } else {
             _uiState.update { it.copy(listenState = ListenState.IDLE, statusMessage = "Ready") }
         }
@@ -448,9 +562,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun appendAssistant(text: String, speak: Boolean, actionSummary: String? = null, language: String? = null) {
+        conversationStore.incrementAssistantReplies()
         val msg = ChatMessage(role = ChatRole.ASSISTANT, text = text, actionSummary = actionSummary)
         _uiState.update { it.copy(messages = it.messages + msg) }
         persistMessages()
+        refreshMemoryState()
     }
 
     private fun bcpToShort(tag: String): String {
