@@ -45,7 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.MainViewModel
 import com.jarvis.assistant.data.ChatRole
 import com.jarvis.assistant.data.Moods
-import com.jarvis.assistant.ui.components.JarvisAvatar
+import com.jarvis.assistant.ui.components.JarvisOrb
 import com.jarvis.assistant.voice.ListenState
 import kotlinx.coroutines.delay
 
@@ -157,7 +157,7 @@ fun CallScreen(
 
             // ---------- Avatar ----------
             Box(contentAlignment = Alignment.Center) {
-                JarvisAvatar(state = state.listenState, avatarSize = 300.dp)
+                JarvisOrb(orbHeight = 300.dp)
             }
             Spacer(Modifier.height(4.dp))
             Text(

@@ -27,13 +27,13 @@ import com.jarvis.assistant.ui.screens.CallScreen
 import com.jarvis.assistant.ui.screens.ChatScreen
 import com.jarvis.assistant.ui.screens.CodeStudioScreen
 import com.jarvis.assistant.ui.screens.HelpSupportScreen
-import com.jarvis.assistant.ui.screens.MusicStudioScreen
-import com.jarvis.assistant.ui.screens.VisionScreen
 import com.jarvis.assistant.ui.screens.IntegrationsScreen
+import com.jarvis.assistant.ui.screens.MusicStudioScreen
 import com.jarvis.assistant.ui.screens.PrivacySecurityScreen
 import com.jarvis.assistant.ui.screens.ProfileScreen
 import com.jarvis.assistant.ui.screens.SettingsScreen
 import com.jarvis.assistant.ui.screens.UsageInsightsScreen
+import com.jarvis.assistant.ui.screens.VisionScreen
 import com.jarvis.assistant.ui.screens.VoiceAudioScreen
 import com.jarvis.assistant.ui.screens.WorkspacesScreen
 import kotlinx.coroutines.launch
@@ -45,7 +45,6 @@ fun JarvisRoot(
 ) {
     // null = Chat/Home. Every other drawer entry opens its own dedicated screen.
     var screen by remember { mutableStateOf<DrawerSection?>(null) }
-    var inCall by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsState()
@@ -60,7 +59,7 @@ fun JarvisRoot(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = screen == null && !inCall,
+        gesturesEnabled = screen == null,
         drawerContent = {
             ModalDrawerSheet(
                 modifier = Modifier.width(308.dp),
@@ -102,12 +101,13 @@ fun JarvisRoot(
                         screen = DrawerSection.SETTINGS
                         viewModel.refreshAccessibilityStatus()
                     },
-                    onOpenMenu = { scope.launch { drawerState.open() } },
-                    onStartCall = { inCall = true },
-                    onOpenVision = { screen = DrawerSection.VISION },
-                    onOpenCodeStudio = { screen = DrawerSection.CODE_STUDIO },
-                    onOpenMusic = { screen = DrawerSection.MUSIC },
-                    onOpenWorkspaces = { screen = DrawerSection.WORKSPACES }
+                    onOpenMenu = { scope.launch { drawerState.open() } }
+                )
+
+                DrawerSection.CALL -> CallScreen(
+                    viewModel = viewModel,
+                    onEndCall = backToHome,
+                    onRequestMicPermission = onRequestMicPermission
                 )
 
                 DrawerSection.VISION -> VisionScreen(
@@ -168,14 +168,6 @@ fun JarvisRoot(
                 DrawerSection.HELP -> HelpSupportScreen(
                     viewModel = viewModel,
                     onBack = backToHome
-                )
-            }
-
-            if (inCall) {
-                CallScreen(
-                    viewModel = viewModel,
-                    onEndCall = { inCall = false },
-                    onRequestMicPermission = onRequestMicPermission
                 )
             }
         }

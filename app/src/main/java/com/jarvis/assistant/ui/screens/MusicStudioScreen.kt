@@ -31,10 +31,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.MainViewModel
 import com.jarvis.assistant.ai.MusicSynth
-import com.jarvis.assistant.ui.components.JarvisAvatar
+import com.jarvis.assistant.ui.components.JarvisOrb
 import com.jarvis.assistant.ui.components.JarvisSectionCard
 import com.jarvis.assistant.ui.components.JarvisSubScreen
-import com.jarvis.assistant.voice.ListenState
 
 /**
  * AI Music Studio: Jarvis composes and plays original mood-based music fully
@@ -68,10 +67,7 @@ fun MusicStudioScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                JarvisAvatar(
-                    state = if (playing) ListenState.SPEAKING else ListenState.IDLE,
-                    avatarSize = 170.dp
-                )
+                JarvisOrb(orbHeight = 170.dp)
                 Text(
                     text = if (playing) "Jarvis music bana rahi hai..." else "Apna mood chuno, Jarvis naya music banayegi",
                     color = Color(0xFFB6C4DA),
