@@ -1,11 +1,15 @@
 package com.jarvis.assistant.ui.screens
 
 import android.app.Activity
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -88,6 +92,49 @@ fun SettingsScreen(
 
     val scrollState = rememberScrollState()
 
+    // Android "Default digital assistant" role support
+    fun isJarvisDefaultAssistant(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val rm = context.getSystemService(RoleManager::class.java) ?: return false
+        return rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)
+    }
+    var isDefaultAssistant by remember { mutableStateOf(isJarvisDefaultAssistant()) }
+    val assistantRoleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        isDefaultAssistant = isJarvisDefaultAssistant()
+        Toast.makeText(
+            context,
+            if (isDefaultAssistant) "Jarvis ab aapka Default Assistant hai 💜"
+            else "Default Assistant abhi ON nahi hua — dobara try karein.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+    val openAssistantPicker = {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val rm = context.getSystemService(RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                    assistantRoleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
+                } else {
+                    assistantRoleLauncher.launch(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+                }
+            } else {
+                assistantRoleLauncher.launch(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+            }
+        } catch (_: Exception) {
+            try {
+                assistantRoleLauncher.launch(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+            } catch (_: Exception) {
+                Toast.makeText(
+                    context,
+                    "Settings me 'Default digital assistant app' se Jarvis chunein.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         SpaceBackground(modifier = Modifier.matchParentSize())
         Column(
@@ -138,6 +185,35 @@ fun SettingsScreen(
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
+
+        // Default assistant section
+        SectionCard(title = "Default Assistant") {
+            Text(
+                text = if (isDefaultAssistant) {
+                    "Jarvis aapke phone ka Default Assistant hai 💜 Ab home button long-press / assist gesture se Jarvis seedha khul sakti hai."
+                } else {
+                    "Jarvis ko phone ka Default Assistant banayein taake home button long-press ya assist gesture se seedha Jarvis khule aur aapki baat sun sake."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = { openAssistantPicker() },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isDefaultAssistant
+            ) {
+                Text(if (isDefaultAssistant) "✅ Jarvis is Default Assistant" else "Set Jarvis as Default Assistant")
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Agar phone ka apna assistant (Gemini / Google) bar bar khul raha ho to upar button dabayein aur list me Jarvis choose karein. Kuch phones me Settings → Apps → Default apps → Digital assistant app me bhi milta hai.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
 
         // API key section
         SectionCard(title = "AI Provider") {

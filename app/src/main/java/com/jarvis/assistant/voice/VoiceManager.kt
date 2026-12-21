@@ -50,6 +50,12 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     private var ttsFinishRunnable: Runnable? = null
     @Volatile private var ignoreTtsDoneUntil = 0L
 
+    // Barge-in support: keep the mic alive while Jarvis thinks/speaks, ignore her
+    // own voice echo, and stop talking when the user starts a new sentence.
+    @Volatile private var activeTtsText: String = ""
+    @Volatile private var lastTtsText: String = ""
+    @Volatile private var echoCooldownUntil = 0L
+
     // Wake word ("Hey Jarvis") listening while the continuous mic is off.
     @Volatile private var wakeWanted = false
     @Volatile private var wakeLanguage: String? = null
@@ -82,8 +88,9 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     mainHandler.post {
+                        activeTtsText = ""
                         if (continuousListening) {
-                            resumeRecognition()
+                            keepOrResumeRecognition()
                         } else {
                             onStateChanged?.invoke(ListenState.ERROR)
                             onError?.invoke("TTS error while speaking.")
@@ -92,8 +99,9 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 }
                 override fun onError(utteranceId: String?, errorCode: Int) {
                     mainHandler.post {
+                        activeTtsText = ""
                         if (continuousListening) {
-                            resumeRecognition()
+                            keepOrResumeRecognition()
                         } else {
                             onStateChanged?.invoke(ListenState.ERROR)
                             onError?.invoke("TTS error (code $errorCode).")
@@ -115,7 +123,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             pendingSpeak = null
             pendingLang = null
             if (continuousListening) {
-                resumeRecognition()
+                keepOrResumeRecognition()
             } else {
                 onStateChanged?.invoke(ListenState.IDLE)
                 resumeWakeIfWanted()
@@ -125,8 +133,8 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
     /**
      * Speaks a reply with the selected built-in voice preset.
-     * While Jarvis speaks, recognition is paused; if the mic session is active
-     * (continuous listening), it automatically resumes when speech finishes.
+     * The microphone keeps listening even while Jarvis is thinking or speaking;
+     * her own voice is filtered out and the user can barge in naturally.
      */
     fun speak(
         text: String,
@@ -151,9 +159,10 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             if (ttsInitFinished) {
                 // TTS engine unavailable: skip speech but keep continuous mic alive.
                 mainHandler.post {
+                    activeTtsText = ""
                     onError?.invoke("No TTS engine available on this device.")
                     if (continuousListening) {
-                        resumeRecognition()
+                        keepOrResumeRecognition()
                     } else {
                         onStateChanged?.invoke(ListenState.IDLE)
                         resumeWakeIfWanted()
@@ -170,9 +179,12 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         }
         val engine = tts ?: return
 
-        // Don't let the recognizer hear Jarvis's own voice; UI mic stays active and
-        // recognition auto-resumes after TTS completes.
-        pauseRecognitionInternal()
+        // Keep the continuous recognizer alive while speaking. Echo is filtered in
+        // the recognition callbacks, and real user speech interrupts the voice.
+        // Also make sure any beep-mute never silences the TTS audio stream itself.
+        restoreSoundsRunnable?.let { mainHandler.removeCallbacks(it) }
+        restoreSoundsRunnable = null
+        restoreSystemSounds()
         pauseWakeInternal()
 
         val locale = resolveLocale(languageTag)
@@ -193,6 +205,9 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             }
         }
         applyVoiceProfile(engine, usedLocale, pitch, rate, voicePreset)
+        activeTtsText = text
+        lastTtsText = text
+        echoCooldownUntil = 0L
         mainHandler.post { onStateChanged?.invoke(ListenState.SPEAKING) }
         val speakResult = try {
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_utterance_${System.currentTimeMillis()}")
@@ -201,18 +216,24 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             TextToSpeech.ERROR
         }
         if (speakResult == TextToSpeech.ERROR) {
+            activeTtsText = ""
             onTtsFinished()
         }
     }
 
     private fun onTtsFinished() {
         if (System.currentTimeMillis() < ignoreTtsDoneUntil) return
+        if (activeTtsText.isNotEmpty()) {
+            lastTtsText = activeTtsText
+            echoCooldownUntil = System.currentTimeMillis() + 1200L
+        }
+        activeTtsText = ""
         ttsFinishRunnable?.let { mainHandler.removeCallbacks(it) }
         val runnable = Runnable {
             ttsFinishRunnable = null
             if (System.currentTimeMillis() < ignoreTtsDoneUntil) return@Runnable
             if (continuousListening) {
-                resumeRecognition()
+                keepOrResumeRecognition()
             } else {
                 onStateChanged?.invoke(ListenState.IDLE)
                 onTtsDone?.invoke()
@@ -237,7 +258,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         try {
             engine.setPitch(pitch.coerceIn(0.6f, 1.8f))
             // Slight speed-up so Jarvis sounds prompt and lively on every preset.
-            engine.setSpeechRate((rate + 0.08f).coerceIn(0.6f, 2.0f))
+            engine.setSpeechRate((rate + 0.12f).coerceIn(0.6f, 2.0f))
             val preset = Voices.byKey(presetKey)
             val cacheKey = "${locale.language}-${locale.country}|${preset.key}"
             voiceCache[cacheKey]?.let { cached ->
@@ -327,15 +348,29 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         if (!continuousListening) return
         if (!languageTag.isNullOrBlank()) listeningLanguage = languageTag
         cancelSpeechResume()
-        if (isTtsSpeaking()) return
         val runnable = Runnable {
             speechResumeRunnable = null
-            if (continuousListening && !isTtsSpeaking()) {
+            if (continuousListening) {
                 beginRecognition(listeningLanguage)
             }
         }
         speechResumeRunnable = runnable
-        mainHandler.postDelayed(runnable, 60)
+        mainHandler.postDelayed(runnable, 30)
+    }
+
+    /**
+     * TTS finished/stopped while continuous mic is on: keep the existing recognizer
+     * (so an in-progress user sentence is not cut) and only restart if it is gone.
+     */
+    private fun keepOrResumeRecognition() {
+        if (!continuousListening) return
+        if (recognizer == null) {
+            resumeRecognition()
+        } else {
+            onStateChanged?.invoke(
+                if (isSpeakingNow()) ListenState.SPEAKING else ListenState.LISTENING
+            )
+        }
     }
 
     private fun beginRecognition(languageTag: String?) {
@@ -346,8 +381,9 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         val gen = recognizerGeneration
         destroyRecognizerOnly()
 
-        // Mute the system "ding" the speech recognizer plays on start.
-        silenceForBeep()
+        // Mute the system "ding" the recognizer plays on start, but never while
+        // Jarvis is speaking (that would mute her own voice briefly).
+        if (!isSpeakingNow()) silenceForBeep()
 
         val sr = try {
             SpeechRecognizer.createSpeechRecognizer(context)
@@ -361,7 +397,9 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 mainHandler.post {
                     if (gen != recognizerGeneration || !continuousListening) return@post
-                    onStateChanged?.invoke(ListenState.LISTENING)
+                    onStateChanged?.invoke(
+                        if (isSpeakingNow()) ListenState.SPEAKING else ListenState.LISTENING
+                    )
                 }
             }
             override fun onBeginningOfSpeech() {}
@@ -370,7 +408,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             override fun onEndOfSpeech() {
                 // Keep listening — results arrive next; never shut the mic off here.
                 // Mute the recognizer's end chime too so no "thinking" sound is heard.
-                mainHandler.post { silenceForBeep(350L) }
+                mainHandler.post { if (!isSpeakingNow()) silenceForBeep(350L) }
             }
             override fun onError(error: Int) {
                 mainHandler.post {
@@ -401,13 +439,14 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 val text = matches?.firstOrNull()?.trim().orEmpty()
                 mainHandler.post {
                     if (gen != recognizerGeneration || !continuousListening) return@post
-                    if (text.isNotBlank()) {
-                        // ViewModel may call pauseRecognition() inside this callback
-                        // while it processes the reply (mic stays active).
+                    if (text.isNotBlank() && !isOwnVoiceEcho(text)) {
+                        // If Jarvis is talking, the user is barging in: stop her voice
+                        // immediately so she can listen and answer the new sentence.
+                        if (isSpeakingNow()) stopTtsForBargeIn()
                         onFinalResult?.invoke(text)
                     }
                     if (continuousListening && gen == recognizerGeneration) {
-                        scheduleRestart(120L, gen)
+                        scheduleRestart(60L, gen)
                     }
                 }
             }
@@ -417,7 +456,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 if (text.isNotBlank()) {
                     mainHandler.post {
                         if (gen != recognizerGeneration || !continuousListening) return@post
-                        onPartialResult?.invoke(text)
+                        if (!isOwnVoiceEcho(text)) onPartialResult?.invoke(text)
                     }
                 }
             }
@@ -436,9 +475,9 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
             // Quick end-of-speech detection so Jarvis answers fast while still
             // allowing a small natural pause between words.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 450L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 450L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
         }
 
         try {
@@ -455,7 +494,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         cancelRestart()
         val runnable = Runnable {
             restartRunnable = null
-            if (continuousListening && fromGen == recognizerGeneration && !isTtsSpeaking()) {
+            if (continuousListening && fromGen == recognizerGeneration) {
                 beginRecognition(listeningLanguage)
             }
         }
@@ -702,6 +741,11 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     // -----------------------------------------------------------------------
 
     private fun stopTtsOnly() {
+        if (activeTtsText.isNotEmpty()) {
+            lastTtsText = activeTtsText
+            echoCooldownUntil = System.currentTimeMillis() + 900L
+        }
+        activeTtsText = ""
         try {
             tts?.stop()
         } catch (_: Exception) {}
@@ -714,19 +758,75 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         ignoreTtsDoneUntil = System.currentTimeMillis() + 300
         stopTtsOnly()
         if (continuousListening) {
-            resumeRecognition()
+            keepOrResumeRecognition()
         } else {
             onStateChanged?.invoke(ListenState.IDLE)
             resumeWakeIfWanted()
         }
     }
 
-    fun isSpeaking(): Boolean = tts?.isSpeaking == true
+    /** Stops Jarvis mid-sentence when the user starts talking over her. */
+    private fun stopTtsForBargeIn() {
+        lastTtsText = activeTtsText
+        activeTtsText = ""
+        echoCooldownUntil = System.currentTimeMillis() + 500L
+        ttsFinishRunnable?.let { mainHandler.removeCallbacks(it) }
+        ttsFinishRunnable = null
+        ignoreTtsDoneUntil = System.currentTimeMillis() + 250L
+        try {
+            tts?.stop()
+        } catch (_: Exception) {}
+        if (continuousListening) onStateChanged?.invoke(ListenState.LISTENING)
+    }
 
-    private fun isTtsSpeaking(): Boolean = tts?.isSpeaking == true
+    fun isSpeaking(): Boolean = isSpeakingNow()
+
+    private fun isSpeakingNow(): Boolean =
+        activeTtsText.isNotEmpty() || tts?.isSpeaking == true
+
+    private fun isTtsSpeaking(): Boolean = isSpeakingNow()
+
+    // -----------------------------------------------------------------------
+    // Echo / barge-in filtering
+    // -----------------------------------------------------------------------
+
+    private fun wordsOf(text: String): List<String> =
+        text.lowercase(Locale.ROOT)
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.isNotBlank() }
+
+    /**
+     * True when a recognizer result is just Jarvis's own speaker output bouncing
+     * back into the mic. Compares words with what she is (or just was) saying, so
+     * genuine user speech still gets through and can interrupt her.
+     */
+    private fun isOwnVoiceEcho(text: String): Boolean {
+        val reference = when {
+            activeTtsText.isNotEmpty() -> activeTtsText
+            System.currentTimeMillis() < echoCooldownUntil -> lastTtsText
+            else -> return false
+        }
+        val ttsWords = wordsOf(reference)
+        if (ttsWords.isEmpty()) return false
+        val words = wordsOf(text)
+        if (words.isEmpty()) return true
+        // Long sentence captured while Jarvis is talking is almost always her own
+        // voice bouncing back (even if the recognizer changed the script/spelling).
+        if (activeTtsText.isNotEmpty() && ttsWords.size >= 6 && words.size >= 6) return true
+        val ttsSet = ttsWords.toHashSet()
+        val matched = words.count { w ->
+            ttsSet.contains(w) || ttsWords.any { t -> t.length >= 3 && w.length >= 3 && (t.startsWith(w) || w.startsWith(t)) }
+        }
+        val needed = if (words.size <= 2) words.size else (words.size * 0.6).toInt().coerceAtLeast(2)
+        // Mostly the same words -> echo. A short fresh phrase from the user still
+        // gets through and interrupts her.
+        return matched >= needed
+    }
 
     fun shutdown() {
         continuousListening = false
+        activeTtsText = ""
+        lastTtsText = ""
         wakeWanted = false
         pauseWakeInternal()
         cancelRestart()

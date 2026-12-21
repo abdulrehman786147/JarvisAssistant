@@ -667,7 +667,7 @@ class LlmClient {
 
         val contents = JsonArray()
         // include recent history for context (last 16 messages)
-        val recent = history.takeLast(10).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
+        val recent = history.takeLast(6).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
         for (msg in recent) {
             contents.add(JsonObject().apply {
                 addProperty("role", if (msg.role == ChatRole.USER) "user" else "model")
@@ -769,7 +769,7 @@ class LlmClient {
                 ActionSchema.systemPrompt(settings.language, memories, settings.mood, screenContext)
             )
         })
-        val recent = history.takeLast(10).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
+        val recent = history.takeLast(6).filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
         for (msg in recent) {
             messages.add(JsonObject().apply {
                 addProperty("role", if (msg.role == ChatRole.USER) "user" else "assistant")
@@ -859,10 +859,10 @@ class LlmClient {
             "Reply with JSON only: {\"action\":\"speak_only\",\"reply\":\"Connection OK\",\"target\":null,\"language\":\"en-US\",\"confidence\":1.0}"
 
         private val GEMINI_PREFERRED = listOf(
-            "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
-            "gemini-2.0-flash",
+            "gemini-2.5-flash",
             "gemini-2.0-flash-lite",
+            "gemini-2.0-flash",
             "gemini-1.5-flash",
             "gemini-1.5-flash-8b",
             "gemini-2.5-pro",

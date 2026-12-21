@@ -1,6 +1,7 @@
 package com.jarvis.assistant
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -19,10 +20,16 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
 
+    private var launchedAsAssistant = false
+
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.onMicPermissionResult(granted)
+        if (granted && launchedAsAssistant) {
+            launchedAsAssistant = false
+            viewModel.startListening()
+        }
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -31,7 +38,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
+        // Opened via the phone's assist gesture / default assistant shortcut:
+        // start listening immediately so it feels like a real voice assistant.
+        launchedAsAssistant = savedInstanceState == null && intent?.action == Intent.ACTION_ASSIST
         requestNeededPermissions()
 
         setContent {
@@ -66,6 +75,19 @@ class MainActivity : ComponentActivity() {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
             viewModel.onMicPermissionResult(true)
+            if (launchedAsAssistant) {
+                launchedAsAssistant = false
+                viewModel.startListening()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == Intent.ACTION_ASSIST) {
+            launchedAsAssistant = true
+            requestMicPermission()
         }
     }
 

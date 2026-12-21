@@ -78,6 +78,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val llmClient = LlmClient()
     private val voiceManager = VoiceManager(application)
     private var detectJob: Job? = null
+    private var chatJob: Job? = null
+    private var lastVoiceText: String = ""
+    private var lastVoiceAt: Long = 0L
 
     private val _uiState = MutableStateFlow(UiState(settings = settingsStore.read()))
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -101,24 +104,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         voiceManager.onStateChanged = { state ->
             _uiState.update { st ->
-                val status = when (state) {
+                // Mic keeps running while Jarvis thinks, but the UI should still say
+                // "Soch rahi hoon..." until the answer is ready.
+                val effective = if (state == ListenState.LISTENING && st.isProcessing) {
+                    ListenState.THINKING
+                } else state
+                val status = when (effective) {
                     ListenState.IDLE -> if (st.micActive) "Sun rahi hoon..." else "Ready"
                     ListenState.LISTENING -> "Sun rahi hoon..."
                     ListenState.THINKING -> "Soch rahi hoon..."
                     ListenState.SPEAKING -> "Bol rahi hoon..."
                     ListenState.ERROR -> st.statusMessage
                 }
-                st.copy(listenState = state, statusMessage = status)
+                st.copy(listenState = effective, statusMessage = status)
             }
         }
         voiceManager.onPartialResult = { partial ->
             _uiState.update { it.copy(partialSpeech = partial) }
         }
         voiceManager.onFinalResult = { text ->
-            // Ignore speech while a previous request is still being answered.
-            if (!_uiState.value.isProcessing) {
-                _uiState.update { it.copy(partialSpeech = "", inputText = "") }
-                sendUserMessage(text, fromVoice = true)
+            val clean = text.trim()
+            if (clean.isNotBlank()) {
+                val now = System.currentTimeMillis()
+                val duplicate = clean.equals(lastVoiceText, ignoreCase = true) && now - lastVoiceAt < 1200L
+                if (!duplicate) {
+                    lastVoiceText = clean
+                    lastVoiceAt = now
+                    // If she is still thinking, drop the old request and answer the
+                    // new sentence right away instead of ignoring the user.
+                    if (_uiState.value.isProcessing) chatJob?.cancel()
+                    _uiState.update { it.copy(partialSpeech = "", inputText = "") }
+                    sendUserMessage(clean, fromVoice = true)
+                }
             }
         }
         voiceManager.onError = { err ->
@@ -368,7 +385,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isProcessing = true
             )
         }
-        if (_uiState.value.micActive) voiceManager.pauseRecognition()
         viewModelScope.launch {
             val base64 = withContext(Dispatchers.Default) { bitmapToBase64Jpeg(bitmap) }
             val memories = if (settings.memoryEnabled) conversationStore.loadMemories() else emptyList()
@@ -671,6 +687,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun sendUserMessage(text: String, fromVoice: Boolean = false) {
         val settings = settingsStore.read()
+        // A new sentence always wins: stop any previous LLM request so Jarvis can
+        // answer the latest thing the user said without waiting.
+        chatJob?.cancel()
         // Voice input is intentionally NOT shown as written text in the UI (like Gemini voice mode),
         // but it stays in the hidden history so Jarvis remembers the conversation context.
         val userMsg = ChatMessage(role = ChatRole.USER, text = text, hidden = fromVoice)
@@ -683,11 +702,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 statusMessage = "Soch rahi hoon..."
             )
         }
-        // Mic stays active (micActive flag stays true); just pause capture while thinking.
-        voiceManager.pauseRecognition()
+        // Mic intentionally keeps listening while she thinks, so the user can
+        // interrupt or add something without pressing the mic again.
         conversationStore.incrementUserMessages()
         persistMessages()
-        refreshMemoryState()
 
         // FAST PATH: clear phone-control commands run instantly, without waiting for the LLM.
         // Also means phone control still works even before an API key is added.
@@ -707,7 +725,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        viewModelScope.launch {
+        chatJob = viewModelScope.launch {
             // Exclude the current user message because it is passed separately to the LLM.
             val history = _uiState.value.messages.dropLast(1)
             val memories = if (settings.memoryEnabled) conversationStore.loadMemories() else emptyList()
