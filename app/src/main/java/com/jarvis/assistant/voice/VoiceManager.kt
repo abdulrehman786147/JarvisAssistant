@@ -3,6 +3,7 @@ package com.jarvis.assistant.voice
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,9 +14,19 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
+import com.jarvis.assistant.data.ElevenLabsVoices
 import com.jarvis.assistant.data.Languages
 import com.jarvis.assistant.data.Voices
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 enum class ListenState { IDLE, LISTENING, THINKING, SPEAKING, ERROR }
 
@@ -66,6 +77,18 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     private val savedVolumes = HashMap<Int, Int>()
     private val voiceCache = HashMap<String, Voice>()
     private var restoreSoundsRunnable: Runnable? = null
+
+    // ElevenLabs AI voice (optional; Android TTS stays as automatic fallback).
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .build()
+    private val elevenExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var elevenCall: Call? = null
+    private var elevenPlayer: MediaPlayer? = null
+    private var elevenTempFile: File? = null
+    @Volatile private var speakGeneration = 0
 
     var onStateChanged: ((ListenState) -> Unit)? = null
     var onPartialResult: ((String) -> Unit)? = null
@@ -141,10 +164,186 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         languageTag: String?,
         pitch: Float = 1.12f,
         rate: Float = 1.02f,
-        voicePreset: String = "sweet"
+        voicePreset: String = "sweet",
+        elevenLabsEnabled: Boolean = false,
+        elevenLabsApiKey: String = "",
+        elevenLabsVoiceId: String = ElevenLabsVoices.DEFAULT_ID
     ) {
         if (text.isBlank()) return
-        speakLocal(text, languageTag, pitch, rate, voicePreset)
+        val key = elevenLabsApiKey.trim()
+        if (elevenLabsEnabled && key.isNotBlank()) {
+            speakElevenLabs(text, languageTag, pitch, rate, voicePreset, key, elevenLabsVoiceId)
+        } else {
+            speakLocal(text, languageTag, pitch, rate, voicePreset)
+        }
+    }
+
+    private fun speakElevenLabs(
+        text: String,
+        languageTag: String?,
+        pitch: Float,
+        rate: Float,
+        voicePreset: String,
+        apiKey: String,
+        voiceId: String
+    ) {
+        speakGeneration++
+        val gen = speakGeneration
+        cancelElevenLabsInternal()
+        // Never let the recognizer's beep-mute overlap Jarvis's voice.
+        restoreSoundsRunnable?.let { mainHandler.removeCallbacks(it) }
+        restoreSoundsRunnable = null
+        restoreSystemSounds()
+        pauseWakeInternal()
+        ttsFinishRunnable?.let { mainHandler.removeCallbacks(it) }
+        ttsFinishRunnable = null
+        try { tts?.stop() } catch (_: Exception) {}
+
+        activeTtsText = text
+        lastTtsText = text
+        echoCooldownUntil = 0L
+        mainHandler.post { onStateChanged?.invoke(ListenState.SPEAKING) }
+
+        val safeVoiceId = voiceId.ifBlank { ElevenLabsVoices.DEFAULT_ID }
+        elevenExecutor.execute {
+            var lastError = "unknown"
+            val models = listOf("eleven_flash_v2_5", "eleven_multilingual_v2")
+            for (modelId in models) {
+                if (gen != speakGeneration) return@execute
+                val url = "https://api.elevenlabs.io/v1/text-to-speech/$safeVoiceId?output_format=mp3_44100_128"
+                val payload = JSONObject().apply {
+                    put("text", text)
+                    put("model_id", modelId)
+                    put("voice_settings", JSONObject().apply {
+                        put("stability", 0.45)
+                        put("similarity_boost", 0.8)
+                        put("use_speaker_boost", true)
+                    })
+                }.toString()
+                val request = Request.Builder()
+                    .url(url)
+                    .addHeader("xi-api-key", apiKey)
+                    .addHeader("Accept", "audio/mpeg")
+                    .post(payload.toRequestBody("application/json".toMediaType()))
+                    .build()
+                val call = httpClient.newCall(request)
+                elevenCall = call
+                var invalidKey = false
+                try {
+                    call.execute().use { response ->
+                        if (response.isSuccessful) {
+                            val bytes = response.body?.bytes()
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                val file = File(context.cacheDir, "jarvis_elevenlabs_$gen.mp3")
+                                file.writeBytes(bytes)
+                                mainHandler.post {
+                                    if (gen == speakGeneration) {
+                                        playElevenLabsFile(gen, file, text, languageTag, pitch, rate, voicePreset)
+                                    } else {
+                                        file.delete()
+                                    }
+                                }
+                                return@execute
+                            }
+                            lastError = "empty audio"
+                        } else {
+                            lastError = "HTTP ${response.code}"
+                            if (response.code == 401 || response.code == 403) invalidKey = true
+                        }
+                    }
+                } catch (e: Exception) {
+                    lastError = e.message ?: "network error"
+                    if (gen != speakGeneration) return@execute
+                } finally {
+                    if (elevenCall === call) elevenCall = null
+                }
+                if (invalidKey) break
+            }
+            Log.w(TAG, "ElevenLabs TTS failed ($lastError); using built-in voice")
+            mainHandler.post {
+                if (gen == speakGeneration) {
+                    speakLocal(text, languageTag, pitch, rate, voicePreset)
+                }
+            }
+        }
+    }
+
+    private fun playElevenLabsFile(
+        gen: Int,
+        file: File,
+        text: String,
+        languageTag: String?,
+        pitch: Float,
+        rate: Float,
+        voicePreset: String
+    ) {
+        if (gen != speakGeneration) {
+            file.delete()
+            return
+        }
+        releaseElevenPlayerInternal()
+        elevenTempFile = file
+        val player = MediaPlayer()
+        elevenPlayer = player
+        try {
+            player.setAudioStreamType(AudioManager.STREAM_MUSIC)
+            player.setDataSource(file.absolutePath)
+            player.setOnPreparedListener { mp ->
+                if (gen != speakGeneration) {
+                    if (elevenPlayer === mp) releaseElevenPlayerInternal()
+                    return@setOnPreparedListener
+                }
+                mainHandler.post { onStateChanged?.invoke(ListenState.SPEAKING) }
+                try {
+                    mp.start()
+                } catch (_: Exception) {
+                    if (elevenPlayer === mp) {
+                        releaseElevenPlayerInternal()
+                        speakLocal(text, languageTag, pitch, rate, voicePreset)
+                    }
+                }
+            }
+            player.setOnCompletionListener { mp ->
+                if (elevenPlayer === mp) {
+                    releaseElevenPlayerInternal()
+                    onTtsFinished()
+                }
+            }
+            player.setOnErrorListener { mp, _, _ ->
+                if (elevenPlayer === mp) {
+                    releaseElevenPlayerInternal()
+                    activeTtsText = ""
+                    speakLocal(text, languageTag, pitch, rate, voicePreset)
+                }
+                true
+            }
+            player.prepareAsync()
+        } catch (e: Exception) {
+            Log.w(TAG, "ElevenLabs playback failed", e)
+            if (elevenPlayer === player) releaseElevenPlayerInternal()
+            activeTtsText = ""
+            speakLocal(text, languageTag, pitch, rate, voicePreset)
+        }
+    }
+
+    private fun cancelElevenLabsInternal() {
+        try { elevenCall?.cancel() } catch (_: Exception) {}
+        elevenCall = null
+        releaseElevenPlayerInternal()
+    }
+
+    private fun releaseElevenPlayerInternal() {
+        val mp = elevenPlayer
+        elevenPlayer = null
+        if (mp != null) {
+            try { mp.setOnPreparedListener(null) } catch (_: Exception) {}
+            try { mp.setOnCompletionListener(null) } catch (_: Exception) {}
+            try { mp.setOnErrorListener(null) } catch (_: Exception) {}
+            try { mp.stop() } catch (_: Exception) {}
+            try { mp.release() } catch (_: Exception) {}
+        }
+        try { elevenTempFile?.delete() } catch (_: Exception) {}
+        elevenTempFile = null
     }
 
     private fun speakLocal(
@@ -155,6 +354,8 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         voicePreset: String
     ) {
         if (text.isBlank()) return
+        speakGeneration++
+        cancelElevenLabsInternal()
         if (!ttsReady) {
             if (ttsInitFinished) {
                 // TTS engine unavailable: skip speech but keep continuous mic alive.
@@ -186,6 +387,8 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         restoreSoundsRunnable = null
         restoreSystemSounds()
         pauseWakeInternal()
+        ttsFinishRunnable?.let { mainHandler.removeCallbacks(it) }
+        ttsFinishRunnable = null
 
         val locale = resolveLocale(languageTag)
         var usedLocale = locale
@@ -746,6 +949,8 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             echoCooldownUntil = System.currentTimeMillis() + 900L
         }
         activeTtsText = ""
+        speakGeneration++
+        cancelElevenLabsInternal()
         try {
             tts?.stop()
         } catch (_: Exception) {}
@@ -773,6 +978,8 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         ttsFinishRunnable?.let { mainHandler.removeCallbacks(it) }
         ttsFinishRunnable = null
         ignoreTtsDoneUntil = System.currentTimeMillis() + 250L
+        speakGeneration++
+        cancelElevenLabsInternal()
         try {
             tts?.stop()
         } catch (_: Exception) {}
@@ -782,7 +989,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     fun isSpeaking(): Boolean = isSpeakingNow()
 
     private fun isSpeakingNow(): Boolean =
-        activeTtsText.isNotEmpty() || tts?.isSpeaking == true
+        activeTtsText.isNotEmpty() || tts?.isSpeaking == true || elevenPlayer?.isPlaying == true
 
     private fun isTtsSpeaking(): Boolean = isSpeakingNow()
 
@@ -828,6 +1035,9 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         activeTtsText = ""
         lastTtsText = ""
         wakeWanted = false
+        speakGeneration++
+        cancelElevenLabsInternal()
+        elevenExecutor.shutdownNow()
         pauseWakeInternal()
         cancelRestart()
         cancelSpeechResume()

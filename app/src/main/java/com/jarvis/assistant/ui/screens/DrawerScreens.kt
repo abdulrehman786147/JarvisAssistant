@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -31,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -43,6 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,6 +55,7 @@ import androidx.core.content.ContextCompat
 import com.jarvis.assistant.MainViewModel
 import com.jarvis.assistant.accessibility.JarvisAccessibilityService
 import com.jarvis.assistant.data.ChatRole
+import com.jarvis.assistant.data.ElevenLabsVoices
 import com.jarvis.assistant.data.Languages
 import com.jarvis.assistant.data.Moods
 import com.jarvis.assistant.data.Voices
@@ -210,21 +216,6 @@ fun ProfileScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        JarvisSectionCard("Account & Connection") {
-            InfoLine(
-                "Status",
-                if (settings.isConfigured()) "Connected" else "Not configured",
-                if (settings.isConfigured()) Color(0xFF4ADE80) else Color(0xFFFBBF24)
-            )
-            InfoLine("Provider", providerLabel(settings.baseUrl))
-            InfoLine("Active model", settings.modelName.ifBlank { "—" })
-            InfoLine("API key", maskKey(settings.apiKey))
-            InfoLine("Fallback models", settings.availableModels.size.toString())
-            InfoLine("Response language", settings.languageDisplayName())
-        }
-
-        Spacer(Modifier.height(16.dp))
-
         JarvisSectionCard("Your Jarvis") {
             Text(
                 text = "Jarvis aapki caring AI girlfriend aur phone assistant hai — sweet, playful aur hamesha aapki baat maanti hai. " +
@@ -288,12 +279,8 @@ fun PrivacySecurityScreen(
             )
             InfoLine("Personal facts remembered", uiState.memories.size.toString())
             InfoLine("Saved workspaces", uiState.workspaces.size.toString())
-            InfoLine("API key", if (settings.apiKey.isBlank()) "Not saved" else "Encrypted on device")
-            InfoLine(
-                "Screen awareness",
-                if (settings.autoScreenAware) "ON (text sent with requests)" else "OFF",
-                if (settings.autoScreenAware) Color(0xFF4ADE80) else Color(0xFFFBBF24)
-            )
+            InfoLine("AI provider key", if (settings.apiKey.isBlank()) "Not saved" else "Encrypted on device")
+            InfoLine("ElevenLabs key", if (settings.elevenLabsApiKey.isBlank()) "Not set" else "Encrypted / build-injected")
         }
 
         Spacer(Modifier.height(16.dp))
@@ -310,34 +297,26 @@ fun PrivacySecurityScreen(
             OutlinedButton(
                 onClick = {
                     viewModel.clearApiKey()
-                    Toast.makeText(context, "API key removed from device", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "AI provider API key removed from device", Toast.LENGTH_SHORT).show()
                 },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Remove API key from device") }
+            ) { Text("Remove AI provider key") }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    viewModel.clearElevenLabsKey()
+                    Toast.makeText(context, "ElevenLabs key removed from device", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Remove ElevenLabs key") }
         }
 
         Spacer(Modifier.height(16.dp))
 
-        JarvisSectionCard("Permissions") {
-            InfoLine(
-                "Microphone",
-                if (uiState.micPermissionGranted) "Granted" else "Not granted",
-                if (uiState.micPermissionGranted) Color(0xFF4ADE80) else Color(0xFFFBBF24)
-            )
-            InfoLine(
-                "Accessibility (screen automation)",
-                if (uiState.accessibilityEnabled) "Enabled" else "Disabled",
-                if (uiState.accessibilityEnabled) Color(0xFF4ADE80) else Color(0xFFFBBF24)
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = { JarvisAccessibilityService.openAccessibilitySettings(context) },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Open Accessibility Settings") }
-            Spacer(Modifier.height(8.dp))
+        JarvisSectionCard("Safety") {
             Text(
-                text = "Safety: Accessibility is used for actions you ask for (open apps, install from Play Store, tap text, scroll, back/home, read screen) and, when Live Screen Awareness is ON, to observe visible screen text so Jarvis can help automatically. " +
-                    "No payments, messages or destructive actions are done without your explicit request. Screen awareness can be turned OFF any time.",
+                text = "Safety: Accessibility is used only for actions you ask for (open apps, install from Play Store, tap text, scroll, back/home, read screen) and, when Live Screen Awareness is ON, to observe visible screen text so Jarvis can help automatically. " +
+                    "No payments, messages or destructive actions are done without your explicit request. Screen awareness can be turned OFF any time from Permissions & Integrations.",
                 color = Color(0xFF93A4BE),
                 fontSize = 12.sp,
                 lineHeight = 18.sp
@@ -362,6 +341,8 @@ fun VoiceAudioScreen(
     var languageExpanded by remember { mutableStateOf(false) }
     var pitch by remember(settings.voicePitch) { mutableStateOf(settings.voicePitch) }
     var rate by remember(settings.voiceRate) { mutableStateOf(settings.voiceRate) }
+    var elevenKey by remember(settings.elevenLabsApiKey) { mutableStateOf(settings.elevenLabsApiKey) }
+    var showElevenKey by remember { mutableStateOf(false) }
 
     JarvisSubScreen(title = "Voice", onBack = onBack) {
         JarvisSectionCard("Voice Replies") {
@@ -446,7 +427,97 @@ fun VoiceAudioScreen(
             ) { Text("Test Selected Voice") }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Ye teeno built-in voices Android ke best available sweet female TTS engine se banti hain — koi external API key ki zaroorat nahi.",
+                text = "Ye teeno built-in voices Android ke best available sweet female TTS engine se banti hain — bilkul free. Agar ElevenLabs ON ho aur network/key fail ho jaye to Jarvis inhi built-in voices par wapas aa jati hai.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        JarvisSectionCard("ElevenLabs AI Voice") {
+            SwitchRow(
+                title = "Use ElevenLabs voice",
+                subtitle = "Zyada natural, emotional aur real female voice (internet zaroori hai).",
+                checked = settings.elevenLabsEnabled,
+                onCheckedChange = { viewModel.setElevenLabsEnabled(it) }
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = elevenKey,
+                onValueChange = { elevenKey = it },
+                label = { Text("ElevenLabs API Key") },
+                placeholder = { Text("sk_...") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = if (showElevenKey) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    TextButton(onClick = { showElevenKey = !showElevenKey }) {
+                        Text(if (showElevenKey) "Hide" else "Show")
+                    }
+                },
+                supportingText = { Text("Encrypted on device. Key sirf ElevenLabs voice ke liye use hoti hai.") }
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    viewModel.saveElevenLabsKey(elevenKey)
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Save ElevenLabs Key") }
+            Spacer(Modifier.height(8.dp))
+            InfoLine(
+                "ElevenLabs key",
+                if (settings.elevenLabsApiKey.isBlank()) "Not set" else maskKey(settings.elevenLabsApiKey),
+                if (settings.elevenLabsApiKey.isBlank()) Color(0xFFFBBF24) else Color(0xFF4ADE80)
+            )
+            InfoLine(
+                "Status",
+                when {
+                    !settings.elevenLabsEnabled -> "Off — built-in voice use ho rahi hai"
+                    settings.elevenLabsApiKey.isBlank() -> "Key missing — built-in fallback"
+                    else -> "ON — ${ElevenLabsVoices.byId(settings.elevenLabsVoiceId).label}"
+                },
+                if (settings.elevenLabsEnabled && settings.elevenLabsApiKey.isNotBlank()) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "ElevenLabs Voice chunein:",
+                color = Color(0xFFE2E8F0),
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ElevenLabsVoices.all.forEach { voice ->
+                    FilterChip(
+                        selected = settings.elevenLabsVoiceId == voice.id,
+                        onClick = { viewModel.setElevenLabsVoice(voice.id) },
+                        label = { Text("${voice.emoji} ${voice.label}") }
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = ElevenLabsVoices.byId(settings.elevenLabsVoiceId).description,
+                color = Color(0xFFB6C4DA),
+                fontSize = 13.sp,
+                lineHeight = 19.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { viewModel.testVoice() },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Test ElevenLabs Voice") }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Agar ElevenLabs key galat ho, internet na ho ya limit khatam ho to Jarvis automatically built-in voice par switch kar deti hai taake aapki baat kabhi rukay na.",
                 color = Color(0xFF93A4BE),
                 fontSize = 12.sp,
                 lineHeight = 18.sp
@@ -518,9 +589,9 @@ fun VoiceAudioScreen(
                 if (uiState.micActive) Color(0xFF4ADE80) else Color(0xFF93A4BE)
             )
             InfoLine(
-                "Screen awareness",
-                if (settings.autoScreenAware) "ON — khud dekh rahi hai" else "OFF",
-                if (settings.autoScreenAware) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+                "ElevenLabs",
+                if (settings.elevenLabsEnabled && settings.elevenLabsApiKey.isNotBlank()) "ON — ${ElevenLabsVoices.byId(settings.elevenLabsVoiceId).label}" else "OFF — built-in voice",
+                if (settings.elevenLabsEnabled && settings.elevenLabsApiKey.isNotBlank()) Color(0xFF4ADE80) else Color(0xFFFBBF24)
             )
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
@@ -679,7 +750,6 @@ fun UsageInsightsScreen(
     onBack: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val settings = uiState.settings
     val context = LocalContext.current
 
     JarvisSubScreen(title = "Usage", onBack = onBack) {
@@ -703,33 +773,6 @@ fun UsageInsightsScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        JarvisSectionCard("Memory & Content") {
-            InfoLine("Personal facts remembered", uiState.memories.size.toString())
-            InfoLine("Saved workspaces", uiState.workspaces.size.toString())
-            InfoLine(
-                "Chat history stored",
-                uiState.messages.count { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }.toString()
-            )
-            InfoLine("Personal memory", if (settings.memoryEnabled) "Enabled" else "Disabled")
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        JarvisSectionCard("Current AI Setup") {
-            InfoLine("Provider", providerLabel(settings.baseUrl))
-            InfoLine("Active model", settings.modelName.ifBlank { "—" })
-            InfoLine("Fallback models", settings.availableModels.size.toString())
-            InfoLine(
-                "Connection",
-                if (settings.isConfigured()) "Configured" else "Not configured",
-                if (settings.isConfigured()) Color(0xFF4ADE80) else Color(0xFFFBBF24)
-            )
-            InfoLine("Response language", settings.languageDisplayName())
-            InfoLine("Auto-speak", if (settings.autoSpeak) "On" else "Off")
-        }
-
-        Spacer(Modifier.height(16.dp))
-
         OutlinedButton(
             onClick = {
                 viewModel.resetUsageStats()
@@ -748,8 +791,7 @@ fun UsageInsightsScreen(
 fun IntegrationsScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
-    onRequestMicPermission: () -> Unit,
-    onOpenSettings: () -> Unit
+    onRequestMicPermission: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val settings = uiState.settings
@@ -792,40 +834,7 @@ fun IntegrationsScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted -> smsGranted = granted }
 
-    JarvisSubScreen(title = "Integrations", onBack = onBack) {
-        JarvisSectionCard("AI Provider") {
-            InfoLine(
-                "Status",
-                if (settings.isConfigured()) "Connected" else "Not configured",
-                if (settings.isConfigured()) Color(0xFF4ADE80) else Color(0xFFFBBF24)
-            )
-            InfoLine("Provider", providerLabel(settings.baseUrl))
-            InfoLine("Model", settings.modelName.ifBlank { "—" })
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = { viewModel.testConnection(settings) },
-                    enabled = !uiState.isTestingConnection,
-                    modifier = Modifier.weight(1f)
-                ) { Text(if (uiState.isTestingConnection) "Testing..." else "Test Connection") }
-                Spacer(Modifier.width(8.dp))
-                OutlinedButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.weight(1f)
-                ) { Text("Open Settings") }
-            }
-            uiState.testResult?.let { result ->
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = result,
-                    color = if (result.startsWith("✅")) Color(0xFF8BC34A) else Color(0xFFFF8A80),
-                    fontSize = 12.sp
-                )
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
+    JarvisSubScreen(title = "Permissions & Integrations", onBack = onBack) {
         JarvisSectionCard("Phone Automation (Accessibility)") {
             InfoLine(
                 "Status",

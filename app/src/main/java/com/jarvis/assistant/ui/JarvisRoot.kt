@@ -67,7 +67,7 @@ fun JarvisRoot(
                 drawerContainerColor = Color.Transparent
             ) {
                 JarvisDrawerContent(
-                    current = screen ?: DrawerSection.SETTINGS,
+                    current = screen,
                     darkMode = state.settings.darkMode,
                     onDarkModeChange = { viewModel.setDarkMode(it) },
                     onClose = { scope.launch { drawerState.close() } },
@@ -158,11 +158,7 @@ fun JarvisRoot(
                 DrawerSection.INTEGRATIONS -> IntegrationsScreen(
                     viewModel = viewModel,
                     onBack = backToHome,
-                    onRequestMicPermission = onRequestMicPermission,
-                    onOpenSettings = {
-                        screen = DrawerSection.SETTINGS
-                        viewModel.refreshAccessibilityStatus()
-                    }
+                    onRequestMicPermission = onRequestMicPermission
                 )
 
                 DrawerSection.HELP -> HelpSupportScreen(

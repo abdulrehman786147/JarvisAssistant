@@ -18,6 +18,15 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+        // Optional ElevenLabs key injected at build time from a GitHub Actions secret
+        // or local Gradle property/env var. Never hardcoded in source control.
+        val elevenLabsKey = (project.findProperty("ELEVENLABS_API_KEY") as String?)
+            ?: System.getenv("ELEVENLABS_API_KEY")
+            ?: ""
+        val escapedElevenLabsKey = elevenLabsKey
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "ELEVENLABS_API_KEY", "\"$escapedElevenLabsKey\"")
     }
 
     buildTypes {

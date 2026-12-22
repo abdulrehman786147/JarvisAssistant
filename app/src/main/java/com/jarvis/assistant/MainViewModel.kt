@@ -16,6 +16,7 @@ import com.jarvis.assistant.ai.PhoneCommandParser
 import com.jarvis.assistant.data.ChatMessage
 import com.jarvis.assistant.data.ChatRole
 import com.jarvis.assistant.data.ConversationStore
+import com.jarvis.assistant.data.ElevenLabsVoices
 import com.jarvis.assistant.data.JarvisSettings
 import com.jarvis.assistant.data.Languages
 import com.jarvis.assistant.data.PlayStoreCatalog
@@ -269,6 +270,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(statusMessage = "Voice: ${voice.label}") }
     }
 
+    fun setElevenLabsEnabled(enabled: Boolean) {
+        settingsStore.save(settingsStore.read().copy(elevenLabsEnabled = enabled))
+        _uiState.update {
+            it.copy(statusMessage = if (enabled) "ElevenLabs voice ON" else "Built-in voice ON")
+        }
+    }
+
+    fun saveElevenLabsKey(key: String) {
+        val clean = key.trim()
+        settingsStore.save(
+            settingsStore.read().copy(
+                elevenLabsApiKey = clean,
+                elevenLabsEnabled = if (clean.isBlank()) false else true
+            )
+        )
+        _uiState.update {
+            it.copy(statusMessage = if (clean.isBlank()) "ElevenLabs key cleared" else "ElevenLabs key saved")
+        }
+    }
+
+    fun setElevenLabsVoice(voiceId: String) {
+        val voice = ElevenLabsVoices.byId(voiceId)
+        settingsStore.save(settingsStore.read().copy(elevenLabsVoiceId = voice.id))
+        _uiState.update { it.copy(statusMessage = "ElevenLabs voice: ${voice.label}") }
+    }
+
+    fun clearElevenLabsKey() {
+        settingsStore.save(
+            settingsStore.read().copy(
+                elevenLabsApiKey = "",
+                elevenLabsEnabled = false
+            )
+        )
+        _uiState.update { it.copy(statusMessage = "ElevenLabs key removed from device.") }
+    }
+
     fun setAutoScreenAware(enabled: Boolean) {
         settingsStore.save(settingsStore.read().copy(autoScreenAware = enabled))
         JarvisAccessibilityService.setScreenWatch(enabled)
@@ -313,7 +350,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             s.language,
             s.voicePitch,
             s.voiceRate,
-            s.voicePreset
+            s.voicePreset,
+            s.elevenLabsEnabled,
+            s.elevenLabsApiKey,
+            s.elevenLabsVoiceId
         )
     }
 
@@ -982,7 +1022,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 speakLang,
                 settings.voicePitch,
                 settings.voiceRate,
-                settings.voicePreset
+                settings.voicePreset,
+                settings.elevenLabsEnabled,
+                settings.elevenLabsApiKey,
+                settings.elevenLabsVoiceId
             )
         } else if (_uiState.value.micActive) {
             // Continuous mic: resume listening right away after replying silently.

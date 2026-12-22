@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.jarvis.assistant.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,7 +52,18 @@ class SettingsStore(context: Context) {
             availableModels = (prefs.getString(KEY_AVAILABLE_MODELS, "") ?: "")
                 .split("\n")
                 .map { it.trim() }
-                .filter { it.isNotBlank() }
+                .filter { it.isNotBlank() },
+            elevenLabsEnabled = prefs.getBoolean(
+                KEY_ELEVENLABS_ENABLED,
+                BuildConfig.ELEVENLABS_API_KEY.isNotBlank()
+            ),
+            elevenLabsApiKey = if (prefs.contains(KEY_ELEVENLABS_API_KEY)) {
+                prefs.getString(KEY_ELEVENLABS_API_KEY, "") ?: ""
+            } else {
+                BuildConfig.ELEVENLABS_API_KEY
+            },
+            elevenLabsVoiceId = prefs.getString(KEY_ELEVENLABS_VOICE, ElevenLabsVoices.DEFAULT_ID)
+                ?: ElevenLabsVoices.DEFAULT_ID
         )
     }
 
@@ -75,11 +87,15 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_AUTO_SCREEN, settings.autoScreenAware)
             .putBoolean(KEY_WAKE_WORD, settings.wakeWordEnabled)
             .putString(KEY_AVAILABLE_MODELS, settings.availableModels.joinToString("\n"))
+            .putBoolean(KEY_ELEVENLABS_ENABLED, settings.elevenLabsEnabled)
+            .putString(KEY_ELEVENLABS_API_KEY, settings.elevenLabsApiKey.trim())
+            .putString(KEY_ELEVENLABS_VOICE, settings.elevenLabsVoiceId)
             .apply()
         _settings.value = settings.copy(
             apiKey = settings.apiKey.trim(),
             baseUrl = settings.baseUrl.trim().trimEnd('/'),
-            modelName = settings.modelName.trim()
+            modelName = settings.modelName.trim(),
+            elevenLabsApiKey = settings.elevenLabsApiKey.trim()
         )
     }
 
@@ -106,6 +122,9 @@ class SettingsStore(context: Context) {
         private const val KEY_AUTO_SCREEN = "auto_screen_aware"
         private const val KEY_WAKE_WORD = "wake_word_enabled"
         private const val KEY_AVAILABLE_MODELS = "available_models"
+        private const val KEY_ELEVENLABS_ENABLED = "elevenlabs_enabled"
+        private const val KEY_ELEVENLABS_API_KEY = "elevenlabs_api_key"
+        private const val KEY_ELEVENLABS_VOICE = "elevenlabs_voice_id"
 
         const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
         const val DEFAULT_MODEL = "gemini-1.5-flash"
@@ -144,7 +163,11 @@ data class JarvisSettings(
     val wakeWordEnabled: Boolean = false,
     // Ordered list of models available for this API key.
     // Used to auto-switch to the next model when the current one is rate-limited/overloaded.
-    val availableModels: List<String> = emptyList()
+    val availableModels: List<String> = emptyList(),
+    // ElevenLabs AI voice (optional premium voice; falls back to built-in TTS).
+    val elevenLabsEnabled: Boolean = false,
+    val elevenLabsApiKey: String = "",
+    val elevenLabsVoiceId: String = ElevenLabsVoices.DEFAULT_ID
 ) {
     fun isConfigured(): Boolean = apiKey.isNotBlank() && baseUrl.isNotBlank() && modelName.isNotBlank()
 

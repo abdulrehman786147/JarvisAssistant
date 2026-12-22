@@ -56,13 +56,13 @@ enum class DrawerSection(val title: String) {
     VISION("Live Vision"),
     CODE_STUDIO("AI Code Studio"),
     MUSIC("AI Music Studio"),
-    SETTINGS("Settings & Permissions"),
-    PROFILE("Profile & Account"),
-    PRIVACY("Privacy & Security"),
+    VOICE("Voice & Audio"),
     WORKSPACES("Saved Workspaces"),
     USAGE("Usage & Insights"),
-    VOICE("Voice & Audio Settings"),
-    INTEGRATIONS("Connected Integrations"),
+    PROFILE("Profile"),
+    SETTINGS("Settings"),
+    INTEGRATIONS("Permissions & Integrations"),
+    PRIVACY("Privacy & Security"),
     HELP("Help & Support")
 }
 
@@ -90,13 +90,13 @@ fun JarvisDrawerContent(
         DrawerEntry(DrawerSection.VISION, Icons.Filled.CameraAlt),
         DrawerEntry(DrawerSection.CODE_STUDIO, Icons.Filled.Code),
         DrawerEntry(DrawerSection.MUSIC, Icons.Filled.MusicNote),
-        DrawerEntry(DrawerSection.SETTINGS, Icons.Filled.Settings),
-        DrawerEntry(DrawerSection.PROFILE, Icons.Filled.Person),
-        DrawerEntry(DrawerSection.PRIVACY, Icons.Filled.Lock),
+        DrawerEntry(DrawerSection.VOICE, Icons.Filled.Mic),
         DrawerEntry(DrawerSection.WORKSPACES, Icons.Filled.Folder),
         DrawerEntry(DrawerSection.USAGE, Icons.Filled.BarChart),
-        DrawerEntry(DrawerSection.VOICE, Icons.Filled.Mic),
+        DrawerEntry(DrawerSection.PROFILE, Icons.Filled.Person),
+        DrawerEntry(DrawerSection.SETTINGS, Icons.Filled.Settings),
         DrawerEntry(DrawerSection.INTEGRATIONS, Icons.Filled.Link),
+        DrawerEntry(DrawerSection.PRIVACY, Icons.Filled.Lock),
         DrawerEntry(DrawerSection.HELP, Icons.Filled.Help)
     )
 
@@ -193,7 +193,7 @@ fun JarvisDrawerContent(
         ) {
             entries.forEach { entry ->
                 val selected = entry.section == current ||
-                    (current == null && entry.section == DrawerSection.SETTINGS)
+                    (current == null && entry.section == DrawerSection.NEW_CHAT)
                 DrawerItemRow(
                     title = entry.section.title,
                     icon = entry.icon,

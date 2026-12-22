@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,16 +53,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.jarvis.assistant.MainViewModel
 import com.jarvis.assistant.R
-import com.jarvis.assistant.accessibility.JarvisAccessibilityService
-import com.jarvis.assistant.data.Languages
 import com.jarvis.assistant.ui.components.AtomLogo
 import com.jarvis.assistant.ui.components.SpaceBackground
 
@@ -80,9 +82,6 @@ fun SettingsScreen(
     var baseUrl by remember(settings.baseUrl) { mutableStateOf(settings.baseUrl) }
     var modelName by remember(settings.modelName) { mutableStateOf(settings.modelName) }
     var showKey by remember { mutableStateOf(false) }
-    var languageExpanded by remember { mutableStateOf(false) }
-    var autoSpeak by remember(settings.autoSpeak) { mutableStateOf(settings.autoSpeak) }
-    var autoStart by remember(settings.autoStartService) { mutableStateOf(settings.autoStartService) }
 
     // Reflect auto-detected provider/base URL and model into the editable fields
     LaunchedEffect(uiState.detectedBaseUrl, uiState.detectedModel) {
@@ -110,28 +109,56 @@ fun SettingsScreen(
             Toast.LENGTH_LONG
         ).show()
     }
-    val openAssistantPicker = {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val rm = context.getSystemService(RoleManager::class.java)
-                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
-                    assistantRoleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
-                } else {
-                    assistantRoleLauncher.launch(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
-                }
-            } else {
-                assistantRoleLauncher.launch(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+    // Refresh the status whenever the user comes back from system settings.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isDefaultAssistant = isJarvisDefaultAssistant()
             }
-        } catch (_: Exception) {
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun launchFirstAvailable(intents: List<Intent>): Boolean {
+        for (intent in intents) {
             try {
-                assistantRoleLauncher.launch(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+                assistantRoleLauncher.launch(intent)
+                return true
             } catch (_: Exception) {
-                Toast.makeText(
-                    context,
-                    "Settings me 'Default digital assistant app' se Jarvis chunein.",
-                    Toast.LENGTH_LONG
-                ).show()
+                try {
+                    context.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    return true
+                } catch (_: Exception) {
+                    // Try the next fallback screen.
+                }
             }
+        }
+        return false
+    }
+
+    val openAssistantPicker = {
+        val candidates = mutableListOf<Intent>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = context.getSystemService(RoleManager::class.java)
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                try {
+                    candidates.add(rm.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
+                } catch (_: Exception) {
+                    // Fall through to the settings screens below.
+                }
+            }
+        }
+        candidates.add(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+        candidates.add(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        candidates.add(Intent(Settings.ACTION_SETTINGS))
+        if (!launchFirstAvailable(candidates)) {
+            Toast.makeText(
+                context,
+                "Settings nahi khul sake. Khud Settings → Apps → Default apps → Digital assistant app me Jarvis choose karein.",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -295,9 +322,7 @@ fun SettingsScreen(
                         val draft = settings.copy(
                             apiKey = apiKey,
                             baseUrl = baseUrl,
-                            modelName = modelName,
-                            autoSpeak = autoSpeak,
-                            autoStartService = autoStart
+                            modelName = modelName
                         )
                         viewModel.saveSettings(draft)
                         Toast.makeText(context, "Settings saved", Toast.LENGTH_SHORT).show()
@@ -324,9 +349,7 @@ fun SettingsScreen(
                         val draft = settings.copy(
                             apiKey = apiKey,
                             baseUrl = baseUrl,
-                            modelName = modelName,
-                            autoSpeak = autoSpeak,
-                            autoStartService = autoStart
+                            modelName = modelName
                         )
                         viewModel.testConnection(draft)
                     },
@@ -352,121 +375,6 @@ fun SettingsScreen(
                         modifier = Modifier.padding(12.dp)
                     )
                 }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Memory section
-        SectionCard(title = "Memory & Chat History") {
-            Text(
-                text = "Jarvis remembers your conversation and personal details (name, likes, important dates, promises) across app restarts. Everything is stored encrypted on this device only.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Button(
-                onClick = {
-                    viewModel.clearMemory()
-                    Toast.makeText(context, "Chat history & memory cleared", Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Clear chat history & memory") }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Language section
-        SectionCard(title = "Voice & Language") {
-            ExposedDropdownMenuBox(
-                expanded = languageExpanded,
-                onExpandedChange = { languageExpanded = !languageExpanded }
-            ) {
-                OutlinedTextField(
-                    value = settings.languageDisplayName(),
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Response Language") },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = languageExpanded) },
-                    modifier = Modifier.menuAnchor().fillMaxWidth()
-                )
-                ExposedDropdownMenu(
-                    expanded = languageExpanded,
-                    onDismissRequest = { languageExpanded = false }
-                ) {
-                    Languages.all.forEach { lang ->
-                        DropdownMenuItem(
-                            text = { Text(lang.label) },
-                            onClick = {
-                                viewModel.setLanguage(lang.code)
-                                languageExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Speech-to-Text and Text-to-Speech follow this language. If a device voice pack is missing, Jarvis falls back to the device default and shows a message. Install voice packs in Android Settings → Languages & input → Text-to-speech output.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = autoSpeak, onCheckedChange = {
-                    autoSpeak = it
-                    viewModel.saveSettings(settings.copy(autoSpeak = it))
-                })
-                Text("Automatically speak replies")
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = autoStart, onCheckedChange = {
-                    autoStart = it
-                    viewModel.saveSettings(settings.copy(autoStartService = it))
-                    if (it) viewModel.startService() else viewModel.stopService()
-                })
-                Text("Start background service on app launch")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Permissions section
-        SectionCard(title = "Permissions & Background") {
-            Text(
-                text = "Accessibility status: ${if (uiState.accessibilityEnabled) "ENABLED" else "DISABLED"}",
-                color = if (uiState.accessibilityEnabled) Color(0xFF8BC34A) else Color(0xFFFF8A80),
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Button(
-                onClick = { JarvisAccessibilityService.openAccessibilitySettings(context) },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Open Accessibility Settings") }
-
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = { JarvisAccessibilityService.openOverlaySettings(context) },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Open Overlay Permission Settings") }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Floating bubble: Not enabled by default. To add one, implement a floating overlay using SYSTEM_ALERT_WINDOW on top of this service. Enable overlay permission only if you use the bubble.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Row {
-                Button(onClick = { viewModel.startService() }, modifier = Modifier.weight(1f)) { Text("Start Service") }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(onClick = { viewModel.stopService() }, modifier = Modifier.weight(1f)) { Text("Stop Service") }
             }
         }
 
