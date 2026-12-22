@@ -19,6 +19,7 @@ import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.provider.Settings
+import android.telephony.SmsManager
 import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
@@ -676,14 +677,33 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun dialNumber(target: String?): ActionResult {
         val raw = target?.trim().orEmpty()
         val number = if (raw.isBlank()) null else findNumberOrContact(raw)
-        val uri = if (number.isNullOrBlank()) Uri.parse("tel:") else Uri.parse("tel:${Uri.encode(number)}")
+        if (number.isNullOrBlank()) {
+            return try {
+                startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                ActionResult(true, "Dialer opened")
+            } catch (e: Exception) {
+                ActionResult(false, "Could not open dialer: ${e.message}")
+            }
+        }
+        val uri = Uri.parse("tel:${Uri.encode(number)}")
+        val canCallDirectly = checkSelfPermission(Manifest.permission.CALL_PHONE) ==
+            PackageManager.PERMISSION_GRANTED
         return try {
-            startActivity(Intent(Intent.ACTION_DIAL, uri).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-            ActionResult(true, if (number != null) "Dialer opened for $number" else "Dialer opened")
+            if (canCallDirectly) {
+                startActivity(Intent(Intent.ACTION_CALL, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                ActionResult(true, "Calling $number")
+            } else {
+                startActivity(Intent(Intent.ACTION_DIAL, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                ActionResult(true, "Dialer opened for $number (Allow Call permission for direct call)")
+            }
         } catch (e: Exception) {
-            ActionResult(false, "Could not open dialer: ${e.message}")
+            ActionResult(false, "Could not start call: ${e.message}")
         }
     }
 
@@ -693,6 +713,23 @@ class JarvisAccessibilityService : AccessibilityService() {
         val rawNumber = parts.getOrNull(0)?.trim().orEmpty()
         val body = parts.getOrNull(1)?.trim().orEmpty()
         val number = if (rawNumber.isBlank()) null else findNumberOrContact(rawNumber)
+        val canSendDirectly = checkSelfPermission(Manifest.permission.SEND_SMS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (canSendDirectly && !number.isNullOrBlank() && body.isNotBlank()) {
+            return try {
+                val sms = SmsManager.getDefault()
+                val cleanNumber = number.filter { it.isDigit() || it == '+' }
+                if (body.length > 160) {
+                    val partsList = sms.divideMessage(body)
+                    sms.sendMultipartTextMessage(cleanNumber, null, partsList, null, null)
+                } else {
+                    sms.sendTextMessage(cleanNumber, null, body, null, null)
+                }
+                ActionResult(true, "SMS sent to $number")
+            } catch (e: Exception) {
+                ActionResult(false, "Could not send SMS: ${e.message}")
+            }
+        }
         val uri = Uri.parse("smsto:${Uri.encode(number.orEmpty())}")
         val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

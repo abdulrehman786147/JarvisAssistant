@@ -13,6 +13,8 @@
     <!-- Phone control extras: flashlight (camera), calling/messaging contacts, brightness -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
     <!-- Needed to query/launch apps like Free Fire by package name on Android 11+ -->

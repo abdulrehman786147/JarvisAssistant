@@ -770,9 +770,27 @@ fun IntegrationsScreen(
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> cameraGranted = granted }
+    var callGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var smsGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
     val contactsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> contactsGranted = granted }
+    val callLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> callGranted = granted }
+    val smsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> smsGranted = granted }
 
     JarvisSubScreen(title = "Integrations", onBack = onBack) {
         JarvisSectionCard("AI Provider") {
@@ -857,6 +875,32 @@ fun IntegrationsScreen(
                 ) { Text("Allow Contacts") }
             }
             Spacer(Modifier.height(10.dp))
+            InfoLine(
+                "Direct calls (CALL_PHONE)",
+                if (callGranted) "Allowed" else "Not allowed — dialer opens instead",
+                if (callGranted) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            if (!callGranted) {
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = { callLauncher.launch(Manifest.permission.CALL_PHONE) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Allow Direct Calls") }
+            }
+            Spacer(Modifier.height(10.dp))
+            InfoLine(
+                "Direct SMS (SEND_SMS)",
+                if (smsGranted) "Allowed" else "Not allowed — SMS app opens instead",
+                if (smsGranted) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            if (!smsGranted) {
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = { smsLauncher.launch(Manifest.permission.SEND_SMS) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Allow Direct SMS") }
+            }
+            Spacer(Modifier.height(10.dp))
             val writable = Settings.System.canWrite(context)
             InfoLine(
                 "Brightness control (modify settings)",
@@ -872,7 +916,7 @@ fun IntegrationsScreen(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Flashlight ke liye Camera, naam se call/message ke liye Contacts aur brightness ke liye Modify Settings permission chahiye. Baqi phone control ke liye upar Accessibility ON honi chahiye.",
+                text = "Flashlight ke liye Camera, naam se call/message ke liye Contacts, direct call ke liye Call permission, direct SMS ke liye SMS permission aur brightness ke liye Modify Settings permission chahiye. Baqi phone control ke liye upar Accessibility ON honi chahiye.",
                 color = Color(0xFF93A4BE),
                 fontSize = 12.sp,
                 lineHeight = 18.sp
