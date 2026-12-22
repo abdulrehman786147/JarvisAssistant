@@ -1,15 +1,6 @@
 package com.jarvis.assistant.ui.screens
 
-import android.app.Activity
-import android.app.role.RoleManager
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -42,7 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -53,15 +43,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import com.jarvis.assistant.MainViewModel
 import com.jarvis.assistant.R
 import com.jarvis.assistant.ui.components.AtomLogo
@@ -90,77 +77,6 @@ fun SettingsScreen(
     }
 
     val scrollState = rememberScrollState()
-
-    // Android "Default digital assistant" role support
-    fun isJarvisDefaultAssistant(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        val rm = context.getSystemService(RoleManager::class.java) ?: return false
-        return rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)
-    }
-    var isDefaultAssistant by remember { mutableStateOf(isJarvisDefaultAssistant()) }
-    val assistantRoleLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        isDefaultAssistant = isJarvisDefaultAssistant()
-        Toast.makeText(
-            context,
-            if (isDefaultAssistant) "Jarvis ab aapka Default Assistant hai 💜"
-            else "Default Assistant abhi ON nahi hua — dobara try karein.",
-            Toast.LENGTH_LONG
-        ).show()
-    }
-    // Refresh the status whenever the user comes back from system settings.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                isDefaultAssistant = isJarvisDefaultAssistant()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    fun launchFirstAvailable(intents: List<Intent>): Boolean {
-        for (intent in intents) {
-            try {
-                assistantRoleLauncher.launch(intent)
-                return true
-            } catch (_: Exception) {
-                try {
-                    context.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    return true
-                } catch (_: Exception) {
-                    // Try the next fallback screen.
-                }
-            }
-        }
-        return false
-    }
-
-    val openAssistantPicker = {
-        val candidates = mutableListOf<Intent>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val rm = context.getSystemService(RoleManager::class.java)
-            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
-                try {
-                    candidates.add(rm.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
-                } catch (_: Exception) {
-                    // Fall through to the settings screens below.
-                }
-            }
-        }
-        candidates.add(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
-        candidates.add(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
-        candidates.add(Intent(Settings.ACTION_SETTINGS))
-        if (!launchFirstAvailable(candidates)) {
-            Toast.makeText(
-                context,
-                "Settings nahi khul sake. Khud Settings → Apps → Default apps → Digital assistant app me Jarvis choose karein.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
 
     Box(modifier = modifier.fillMaxSize()) {
         SpaceBackground(modifier = Modifier.matchParentSize())
@@ -212,35 +128,6 @@ fun SettingsScreen(
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
-
-        // Default assistant section
-        SectionCard(title = "Default Assistant") {
-            Text(
-                text = if (isDefaultAssistant) {
-                    "Jarvis aapke phone ka Default Assistant hai 💜 Ab home button long-press / assist gesture se Jarvis seedha khul sakti hai."
-                } else {
-                    "Jarvis ko phone ka Default Assistant banayein taake home button long-press ya assist gesture se seedha Jarvis khule aur aapki baat sun sake."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Button(
-                onClick = { openAssistantPicker() },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !isDefaultAssistant
-            ) {
-                Text(if (isDefaultAssistant) "✅ Jarvis is Default Assistant" else "Set Jarvis as Default Assistant")
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Agar phone ka apna assistant (Gemini / Google) bar bar khul raha ho to upar button dabayein aur list me Jarvis choose karein. Kuch phones me Settings → Apps → Default apps → Digital assistant app me bhi milta hai.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
 
         // API key section
         SectionCard(title = "AI Provider") {

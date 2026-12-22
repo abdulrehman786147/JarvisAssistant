@@ -23,19 +23,14 @@ import com.jarvis.assistant.MainViewModel
 import com.jarvis.assistant.ui.components.DrawerSection
 import com.jarvis.assistant.ui.components.JarvisDrawerContent
 import com.jarvis.assistant.ui.components.SpaceBackground
-import com.jarvis.assistant.ui.screens.CallScreen
 import com.jarvis.assistant.ui.screens.ChatScreen
-import com.jarvis.assistant.ui.screens.CodeStudioScreen
 import com.jarvis.assistant.ui.screens.HelpSupportScreen
 import com.jarvis.assistant.ui.screens.IntegrationsScreen
-import com.jarvis.assistant.ui.screens.MusicStudioScreen
 import com.jarvis.assistant.ui.screens.PrivacySecurityScreen
 import com.jarvis.assistant.ui.screens.ProfileScreen
 import com.jarvis.assistant.ui.screens.SettingsScreen
 import com.jarvis.assistant.ui.screens.UsageInsightsScreen
-import com.jarvis.assistant.ui.screens.VisionScreen
 import com.jarvis.assistant.ui.screens.VoiceAudioScreen
-import com.jarvis.assistant.ui.screens.WorkspacesScreen
 import kotlinx.coroutines.launch
 
 @Composable
@@ -104,27 +99,6 @@ fun JarvisRoot(
                     onOpenMenu = { scope.launch { drawerState.open() } }
                 )
 
-                DrawerSection.CALL -> CallScreen(
-                    viewModel = viewModel,
-                    onEndCall = backToHome,
-                    onRequestMicPermission = onRequestMicPermission
-                )
-
-                DrawerSection.VISION -> VisionScreen(
-                    viewModel = viewModel,
-                    onBack = backToHome
-                )
-
-                DrawerSection.CODE_STUDIO -> CodeStudioScreen(
-                    viewModel = viewModel,
-                    onBack = backToHome
-                )
-
-                DrawerSection.MUSIC -> MusicStudioScreen(
-                    viewModel = viewModel,
-                    onBack = backToHome
-                )
-
                 DrawerSection.SETTINGS -> SettingsScreen(
                     viewModel = viewModel,
                     onBack = backToHome
@@ -136,11 +110,6 @@ fun JarvisRoot(
                 )
 
                 DrawerSection.PRIVACY -> PrivacySecurityScreen(
-                    viewModel = viewModel,
-                    onBack = backToHome
-                )
-
-                DrawerSection.WORKSPACES -> WorkspacesScreen(
                     viewModel = viewModel,
                     onBack = backToHome
                 )

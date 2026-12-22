@@ -52,17 +52,12 @@ import androidx.compose.ui.unit.sp
 /** Every entry in the side drawer navigates to its own screen. */
 enum class DrawerSection(val title: String) {
     NEW_CHAT("New Chat"),
-    CALL("Voice Call"),
-    VISION("Live Vision"),
-    CODE_STUDIO("AI Code Studio"),
-    MUSIC("AI Music Studio"),
     VOICE("Voice & Audio"),
-    WORKSPACES("Saved Workspaces"),
     USAGE("Usage & Insights"),
     PROFILE("Profile"),
     SETTINGS("Settings"),
     INTEGRATIONS("Permissions & Integrations"),
-    PRIVACY("Privacy & Security"),
+    PRIVACY("Data & Storage"),
     HELP("Help & Support")
 }
 
@@ -86,12 +81,7 @@ fun JarvisDrawerContent(
 ) {
     val entries = listOf(
         DrawerEntry(DrawerSection.NEW_CHAT, Icons.Filled.Chat),
-        DrawerEntry(DrawerSection.CALL, Icons.Filled.Call),
-        DrawerEntry(DrawerSection.VISION, Icons.Filled.CameraAlt),
-        DrawerEntry(DrawerSection.CODE_STUDIO, Icons.Filled.Code),
-        DrawerEntry(DrawerSection.MUSIC, Icons.Filled.MusicNote),
         DrawerEntry(DrawerSection.VOICE, Icons.Filled.Mic),
-        DrawerEntry(DrawerSection.WORKSPACES, Icons.Filled.Folder),
         DrawerEntry(DrawerSection.USAGE, Icons.Filled.BarChart),
         DrawerEntry(DrawerSection.PROFILE, Icons.Filled.Person),
         DrawerEntry(DrawerSection.SETTINGS, Icons.Filled.Settings),

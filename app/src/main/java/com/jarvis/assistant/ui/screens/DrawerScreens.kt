@@ -1,7 +1,10 @@
 package com.jarvis.assistant.ui.screens
 
 import android.Manifest
+import android.app.role.RoleManager
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,6 +38,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -52,6 +57,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.jarvis.assistant.MainViewModel
 import com.jarvis.assistant.accessibility.JarvisAccessibilityService
 import com.jarvis.assistant.data.ChatRole
@@ -229,7 +236,7 @@ fun ProfileScreen(
 }
 
 // ---------------------------------------------------------------------------
-// Privacy & Security
+// Data & Storage
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -241,7 +248,7 @@ fun PrivacySecurityScreen(
     val settings = uiState.settings
     val context = LocalContext.current
 
-    JarvisSubScreen(title = "Privacy", onBack = onBack) {
+    JarvisSubScreen(title = "Data & Storage", onBack = onBack) {
         JarvisSectionCard("Data & Storage") {
             Text(
                 text = "Chat history, personal memories and saved workspaces are stored encrypted on this device only (Android EncryptedSharedPreferences). " +
@@ -834,7 +841,126 @@ fun IntegrationsScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted -> smsGranted = granted }
 
+    fun isJarvisDefaultAssistant(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val rm = context.getSystemService(RoleManager::class.java) ?: return false
+        return rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)
+    }
+    var isDefaultAssistant by remember { mutableStateOf(isJarvisDefaultAssistant()) }
+    val assistantSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val held = isJarvisDefaultAssistant()
+        isDefaultAssistant = held
+        Toast.makeText(
+            context,
+            if (held) "Jarvis ab aapka Default Assistant hai 💜"
+            else "Settings me 'Digital assistant app' → Jarvis choose karein.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+    fun notificationPermissionGranted(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else true
+    var notificationGranted by remember { mutableStateOf(notificationPermissionGranted()) }
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> notificationGranted = granted }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isDefaultAssistant = isJarvisDefaultAssistant()
+                notificationGranted = notificationPermissionGranted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun openAssistantSettings() {
+        // ROLE_ASSISTANT cannot be granted through createRequestRoleIntent on most
+        // devices; open the system Digital assistant settings screen directly.
+        val candidates = listOf(
+            Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
+            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS)
+        )
+        for (intent in candidates) {
+            try {
+                assistantSettingsLauncher.launch(intent)
+                return
+            } catch (_: Exception) {
+                try {
+                    context.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    return
+                } catch (_: Exception) {
+                    // Try the next fallback screen.
+                }
+            }
+        }
+        Toast.makeText(
+            context,
+            "Settings khul nahi sake. Settings → Apps → Default apps → Digital assistant app me Jarvis choose karein.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    fun openAppNotificationSettings() {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        } catch (_: Exception) {
+            try {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:${context.packageName}")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {
+                Toast.makeText(context, "Notification settings khul nahi sake.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     JarvisSubScreen(title = "Permissions & Integrations", onBack = onBack) {
+        JarvisSectionCard("Default Assistant") {
+            Text(
+                text = if (isDefaultAssistant) {
+                    "Jarvis aapke phone ka Default Assistant hai 💜 Ab home button long-press / assist gesture se Jarvis seedha khul sakti hai."
+                } else {
+                    "Jarvis ko phone ka Default Assistant banayein taake home button long-press ya assist gesture se seedha Jarvis khule aur aapki baat sun sake."
+                },
+                color = Color(0xFFB6C4DA),
+                fontSize = 13.sp,
+                lineHeight = 19.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = { openAssistantSettings() },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isDefaultAssistant) "✅ Jarvis is Default Assistant — Change" else "Set Jarvis as Default Assistant")
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Button dabane par system ki 'Digital assistant app' settings khulegi. Wahan list me Jarvis choose karein. Agar list na dikhe to Settings → Apps → Default apps → Digital assistant app me dekhein.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
         JarvisSectionCard("Phone Automation (Accessibility)") {
             InfoLine(
                 "Status",
@@ -1014,6 +1140,35 @@ fun IntegrationsScreen(
 
         Spacer(Modifier.height(16.dp))
 
+        JarvisSectionCard("Notifications") {
+            InfoLine(
+                "Notification permission",
+                if (notificationGranted) "Allowed" else "Not allowed",
+                if (notificationGranted) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+            )
+            Spacer(Modifier.height(8.dp))
+            if (!notificationGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Button(
+                    onClick = { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Allow Notifications") }
+                Spacer(Modifier.height(8.dp))
+            }
+            OutlinedButton(
+                onClick = { openAppNotificationSettings() },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Open Notification Settings") }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Background service chalne aur alerts dikhane ke liye Android 13+ par notification permission chahiye. Yahan se Allow dabayein ya system notification settings kholein.",
+                color = Color(0xFF93A4BE),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
         JarvisSectionCard("Background Service") {
             SwitchRow(
                 title = "Start service on app launch",
@@ -1081,10 +1236,10 @@ fun HelpSupportScreen(
             HelpTip("🎤 Bol kar baat karein", "Home par \"Tap to speak\" ya glowing mic dabayein, phir apni baat bolein. Mic ek baar ON ho to manual stop tak continuous sunta rehta hai. Aapki boli hui baat screen par likhi nahi aati — bilkul Gemini voice mode ki tarah.")
             HelpTip("⚡ Fast phone control", "Volume, screenshot, flashlight, alarm, timer, music, WhatsApp, call, settings aur apps jaise clear commands bina wait kiye turant chalte hain.")
             HelpTip("⌨️ Type karein", "Neeche input bar me likh kar Send dabayein.")
-            HelpTip("☰ Menu", "Top-left menu se profile, voice, privacy, workspaces, usage aur integrations kholein.")
-            HelpTip("🎭 Moods", "Profile & Account me mood chunein: Girlfriend, Boyfriend, Boss, Assistant, Best Friend ya Comedy.")
-            HelpTip("💾 Memory", "Apni personal baatein bataein — Jarvis unhein yaad rakhegi (Privacy screen se ON/OFF kar sakte hain).")
-            HelpTip("👁 Live Screen", "Jarvis app on hote hi khud aapki screen dekhti rehti hai (Integrations se ON/OFF karein).")
+            HelpTip("☰ Menu", "Top-left menu se Voice, Usage, Profile, Settings, Permissions & Integrations, Data & Storage aur Help kholein.")
+            HelpTip("🎭 Moods", "Profile me mood chunein: Girlfriend, Boyfriend, Boss, Assistant, Best Friend ya Comedy.")
+            HelpTip("💾 Memory", "Apni personal baatein bataein — Jarvis unhein yaad rakhegi (Data & Storage screen se ON/OFF kar sakte hain).")
+            HelpTip("👁 Live Screen", "Jarvis app on hote hi khud aapki screen dekhti rehti hai (Permissions & Integrations se ON/OFF karein).")
         }
 
         Spacer(Modifier.height(16.dp))
